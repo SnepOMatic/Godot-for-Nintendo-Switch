@@ -30,6 +30,10 @@
 
 #include "gd_mono_assembly.h"
 
+#ifdef HORIZON_ENABLED
+#include "platform/switch/switch_dotnet.h"
+#endif
+
 #include <mono/metadata/mono-debug.h>
 #include <mono/metadata/tokentype.h>
 
@@ -46,6 +50,12 @@
 Vector<String> GDMonoAssembly::search_dirs;
 
 void GDMonoAssembly::fill_search_dirs(Vector<String> &r_search_dirs, const String &p_custom_config, const String &p_custom_bcl_dir) {
+#ifdef HORIZON_ENABLED
+	// Before anything the game ships: its class library is for another runtime.
+	r_search_dirs.push_back(SWITCH_DOTNET_ROMFS_DIR);
+	r_search_dirs.push_back(SWITCH_DOTNET_FRAMEWORK_DIR);
+#endif
+
 	String framework_dir;
 
 	if (!p_custom_bcl_dir.empty()) {
@@ -223,6 +233,9 @@ void GDMonoAssembly::initialize() {
 MonoAssembly *GDMonoAssembly::_real_load_assembly_from(const String &p_path, bool p_refonly, MonoAssemblyName *p_aname) {
 	Vector<uint8_t> data = FileAccess::get_file_as_array(p_path);
 	ERR_FAIL_COND_V_MSG(data.empty(), NULL, "Could read the assembly in the specified location");
+#ifdef HORIZON_ENABLED
+	switch_dotnet_trace(("loading " + p_path).utf8().get_data());
+#endif
 
 	String image_filename;
 
@@ -437,11 +450,19 @@ GDMonoClass *GDMonoAssembly::get_object_derived_class(const StringName &p_class)
 }
 
 GDMonoAssembly *GDMonoAssembly::load(const String &p_name, MonoAssemblyName *p_aname, bool p_refonly, const Vector<String> &p_search_dirs) {
+#ifndef HORIZON_ENABLED // There mscorlib is a facade, not the core library.
 	if (GDMono::get_singleton()->get_corlib_assembly() && (p_name == "mscorlib" || p_name == "mscorlib.dll"))
 		return GDMono::get_singleton()->get_corlib_assembly();
+#endif
 
 	// We need to manually call the search hook in this case, as it won't be called in the next step
+#ifdef HORIZON_ENABLED
+	// .NET's mono_assembly_invoke_search_hook() dereferences a NULL load context. Our own
+	// hook is the one that knows the loaded assemblies anyway.
+	MonoAssembly *assembly = _search_hook(p_aname, NULL, p_refonly);
+#else
 	MonoAssembly *assembly = mono_assembly_invoke_search_hook(p_aname);
+#endif
 
 	if (!assembly) {
 		assembly = _load_assembly_search(p_name, p_aname, p_refonly, p_search_dirs);
@@ -458,12 +479,20 @@ GDMonoAssembly *GDMonoAssembly::load(const String &p_name, MonoAssemblyName *p_a
 }
 
 GDMonoAssembly *GDMonoAssembly::load_from(const String &p_name, const String &p_path, bool p_refonly) {
+#ifndef HORIZON_ENABLED
 	if (p_name == "mscorlib" || p_name == "mscorlib.dll")
 		return GDMono::get_singleton()->get_corlib_assembly();
+#endif
 
 	// We need to manually call the search hook in this case, as it won't be called in the next step
 	MonoAssemblyName *aname = mono_assembly_name_new(p_name.utf8());
+#ifdef HORIZON_ENABLED
+	// .NET's mono_assembly_invoke_search_hook() dereferences a NULL load context. Our own
+	// hook is the one that knows the loaded assemblies anyway.
+	MonoAssembly *assembly = _search_hook(aname, NULL, p_refonly);
+#else
 	MonoAssembly *assembly = mono_assembly_invoke_search_hook(aname);
+#endif
 	mono_assembly_name_free(aname);
 	mono_free(aname);
 

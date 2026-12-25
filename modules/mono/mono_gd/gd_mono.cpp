@@ -60,6 +60,13 @@
 #include "support/android_support.h"
 #elif defined(IPHONE_ENABLED)
 #include "support/ios_support.h"
+#elif defined(HORIZON_ENABLED)
+#include "platform/switch/switch_dotnet.h"
+#define NO_MONO_THREADS_SUSPEND_WORKAROUND // mono-nx has its own suspend policy.
+extern "C" int godot_switch_pause_stray_threads(void); // switch_thread_wrap.c
+// Exported by the runtime, but not in its public headers (mono-threads-api.h).
+extern "C" void *mono_threads_enter_gc_unsafe_region(void **p_stackdata);
+extern "C" void mono_threads_exit_gc_unsafe_region(void *p_cookie, void **p_stackdata);
 #endif
 
 #if defined(TOOL_ENABLED) && defined(GD_MONO_SINGLE_APPDOMAIN)
@@ -347,9 +354,20 @@ void GDMono::initialize() {
 	_init_godot_api_hashes();
 	_init_exception_policy();
 
+#ifdef HORIZON_ENABLED
+	// One engine runs GDScript and C# games; the picker marks C# ones with
+	// --switch-dotnet, which also reserves the managed heap.
+	if (!switch_dotnet_heap_reserved()) {
+		if (DirAccess::exists(GodotSharpDirs::get_res_assemblies_base_dir())) {
+			ERR_PRINT("Mono: this is a C# game but no managed heap was reserved. Start it from the game picker, or add --switch-dotnet to its launch arguments.");
+		}
+		return;
+	}
+#endif
+
 	GDMonoLog::get_singleton()->initialize();
 
-#if !defined(JAVASCRIPT_ENABLED)
+#if !defined(JAVASCRIPT_ENABLED) && !defined(HORIZON_ENABLED)
 	String assembly_rootdir;
 	String config_dir;
 	determine_mono_dirs(assembly_rootdir, config_dir);
@@ -363,7 +381,7 @@ void GDMono::initialize() {
 
 #ifdef ANDROID_ENABLED
 	mono_config_parse_memory(get_godot_android_mono_config().utf8().get_data());
-#else
+#elif !defined(HORIZON_ENABLED)
 	mono_config_parse(NULL);
 #endif
 
@@ -381,7 +399,11 @@ void GDMono::initialize() {
 
 	mono_install_unhandled_exception_hook(&unhandled_exception_hook, NULL);
 
-#ifndef TOOLS_ENABLED
+#ifdef HORIZON_ENABLED
+	if (!switch_dotnet_prepare_runtime()) {
+		return;
+	}
+#elif !defined(TOOLS_ENABLED)
 	// Exported games that don't use C# must still work. They likely don't ship with mscorlib.
 	// We only initialize the Mono runtime if we can find mscorlib. Otherwise it would crash.
 	if (GDMonoAssembly::find_assembly("mscorlib.dll").empty()) {
@@ -400,7 +422,13 @@ void GDMono::initialize() {
 	// NOTE: Internal calls must be registered after the Mono runtime initialization.
 	// Otherwise registration fails with the error: 'assertion 'hash != NULL' failed'.
 
+#ifdef HORIZON_ENABLED
+	switch_dotnet_trace("starting the runtime...");
+#endif
 	root_domain = gd_initialize_mono_runtime();
+#ifdef HORIZON_ENABLED
+	switch_dotnet_trace("runtime started");
+#endif
 	ERR_FAIL_NULL_MSG(root_domain, "Mono: Failed to initialize runtime.");
 
 	GDMonoUtils::set_main_thread(GDMonoUtils::get_current_thread());
@@ -429,6 +457,9 @@ void GDMono::initialize() {
 #endif
 
 	_register_internal_calls();
+#ifdef HORIZON_ENABLED
+	switch_dotnet_trace("core library and engine calls ready");
+#endif
 
 	print_verbose("Mono: INITIALIZED");
 }
@@ -442,6 +473,9 @@ void GDMono::initialize_load_assemblies() {
 	// the application is aborted if these assemblies cannot be loaded.
 
 	_load_api_assemblies();
+#ifdef HORIZON_ENABLED
+	switch_dotnet_trace("GodotSharp loaded");
+#endif
 
 #if defined(TOOLS_ENABLED)
 	bool tool_assemblies_loaded = _load_tools_assemblies();
@@ -455,9 +489,14 @@ void GDMono::initialize_load_assemblies() {
 	// The game may not be using .NET at all, or if the project does use .NET and
 	// we're running in the editor, it may just happen to be it wasn't built yet.
 	if (!_load_project_assembly()) {
+#ifndef HORIZON_ENABLED
 		if (OS::get_singleton()->is_stdout_verbose())
+#endif
 			print_error("Mono: Failed to load project assembly");
 	}
+#ifdef HORIZON_ENABLED
+	switch_dotnet_trace("game assembly step done");
+#endif
 }
 
 bool GDMono::_are_api_assemblies_out_of_sync() {
@@ -533,6 +572,12 @@ void GDMono::_init_exception_policy() {
 		// Unhandled exceptions should not terminate the editor
 		unhandled_exception_policy = POLICY_LOG_ERROR;
 	}
+
+#ifdef HORIZON_ENABLED
+	// Games run on another .NET runtime than the one they were made for. An exception from
+	// that shouldn't close the game; it's logged (print_unhandled_exception).
+	unhandled_exception_policy = POLICY_LOG_ERROR;
+#endif
 }
 
 void GDMono::add_assembly(uint32_t p_domain_id, GDMonoAssembly *p_assembly) {
@@ -540,8 +585,10 @@ void GDMono::add_assembly(uint32_t p_domain_id, GDMonoAssembly *p_assembly) {
 }
 
 GDMonoAssembly *GDMono::get_loaded_assembly(const String &p_name) {
+#ifndef HORIZON_ENABLED // There mscorlib is a facade, not the core library.
 	if (p_name == "mscorlib" && corlib_assembly)
 		return corlib_assembly;
+#endif
 
 	MonoDomain *domain = mono_domain_get();
 	uint32_t domain_id = domain ? mono_domain_get_id(domain) : 0;
@@ -640,7 +687,31 @@ bool GDMono::_load_corlib_assembly() {
 	if (corlib_assembly)
 		return true;
 
+#ifdef HORIZON_ENABLED
+	// The core library is System.Private.CoreLib, which the runtime loaded itself while
+	// starting. The load hook may have filed it (and anything else loaded then) under
+	// domain 0, before the root domain was current: move those to the real domain.
+	const uint32_t domain_id = mono_domain_get_id(root_domain);
+	if (domain_id != 0 && assemblies.has(0)) {
+		HashMap<String, GDMonoAssembly *> early = assemblies[0];
+		assemblies.erase(0);
+		const String *k = NULL;
+		while ((k = early.next(k))) {
+			add_assembly(domain_id, early.get(*k));
+		}
+	}
+
+	MonoImage *corlib_image = mono_get_corlib();
+	ERR_FAIL_NULL_V(corlib_image, false);
+	corlib_assembly = get_loaded_assembly("System.Private.CoreLib");
+	if (!corlib_assembly) {
+		corlib_assembly = memnew(GDMonoAssembly("System.Private.CoreLib", corlib_image, mono_image_get_assembly(corlib_image)));
+		add_assembly(domain_id, corlib_assembly);
+	}
+	const bool success = corlib_assembly->get_image() == corlib_image;
+#else
 	bool success = load_assembly("mscorlib", &corlib_assembly);
+#endif
 
 	if (success)
 		GDMonoCache::update_corlib_cache();
@@ -1212,6 +1283,19 @@ void GDMono::unhandled_exception_hook(MonoObject *p_exc, void *) {
 		ScriptDebugger::get_singleton()->idle_poll();
 #endif
 
+#ifdef HORIZON_ENABLED
+	static bool in_hook = false;
+	if (in_hook) {
+		_Exit(1); // Reporting the first one failed as well.
+	}
+	in_hook = true;
+	GDMonoUtils::print_unhandled_exception((MonoException *)p_exc);
+	switch_dotnet_trace("unhandled exception outside Godot's calls: closing the game");
+	// Ending the process with GPU work in flight can lock up the console.
+	godot_switch_pause_stray_threads();
+	OS::get_singleton()->delay_usec(250000);
+#endif
+
 	exit(mono_environment_exitcode_get());
 
 	GD_UNREACHABLE();
@@ -1262,9 +1346,19 @@ GDMono::~GDMono() {
 
 		finalizing_scripts_domain = true;
 
+#ifdef HORIZON_ENABLED
+		// .NET's mono_domain_finalize() expects to be called in "GC unsafe" mode, but native
+		// code runs in "GC safe" mode here; without this the runtime aborts.
+		void *gc_stackdata = NULL;
+		void *gc_cookie = mono_threads_enter_gc_unsafe_region(&gc_stackdata);
+#endif
 		if (!mono_domain_finalize(root_domain, 2000)) {
 			ERR_PRINT("Mono: Domain finalization timeout.");
 		}
+#ifdef HORIZON_ENABLED
+		mono_threads_exit_gc_unsafe_region(gc_cookie, &gc_stackdata);
+		switch_dotnet_trace("finalizers done");
+#endif
 
 		finalizing_scripts_domain = false;
 
@@ -1294,9 +1388,16 @@ GDMono::~GDMono() {
 		}
 		assemblies.clear();
 
+#ifdef HORIZON_ENABLED
+		// mono_jit_cleanup() corrupts the process on Horizon (see mono-nx's notes): leave the
+		// runtime as it is, its threads are paused with the other stray ones before main
+		// returns. Our log handler goes away below, though.
+		mono_trace_set_log_handler([](const char *, const char *, const char *, mono_bool, void *) {}, NULL);
+#else
 		print_verbose("Mono: Runtime cleanup...");
 
 		mono_jit_cleanup(root_domain);
+#endif
 
 		print_verbose("Mono: Finalized");
 

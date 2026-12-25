@@ -82,6 +82,14 @@ def find_wasm_src_dir(mono_root):
 
 
 def configure(env, env_mono):
+    if env["platform"] == "switch":
+        # Libraries are set up in config.py (configure_switch). .NET has a single app domain.
+        env_mono.Prepend(CPPPATH=env["mono_nx_include"])
+        env_mono.Append(CPPDEFINES=["_REENTRANT", "SWITCH_DOTNET_ENABLED", "GD_MONO_SINGLE_APPDOMAIN"])
+        compat = os.path.join(os.getcwd(), "mono_gd", "support", "switch_mono_compat.h")
+        env_mono.Append(CXXFLAGS=["-include", compat])
+        return
+
     bits = env["bits"]
     is_android = env["platform"] == "android"
     is_javascript = env["platform"] == "javascript"

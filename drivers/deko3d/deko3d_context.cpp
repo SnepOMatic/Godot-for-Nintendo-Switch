@@ -23,7 +23,7 @@ Deko3dContext *Deko3dContext::singleton = nullptr;
 static const char *DEKO3D_ERROR_LOG = "sdmc:/godot/deko3d_errors.txt";
 static const char *DEKO3D_SHADER_CACHE_DIR = "sdmc:/godot/shadercache";
 // Bump when the GLSL rewriting or uam changes, to invalidate cached binaries.
-static const char *DEKO3D_SHADER_CACHE_SALT = "godot3-deko3d-2"; // 2: uam fragment min-2-stall rule.
+static const char *DEKO3D_SHADER_CACHE_SALT = "godot3-deko3d-3"; // 2: uam fragment min-2-stall rule; 3: uam fixes from Ounce2NX (negative integer multiplies, NaN compares, dropped CFG blocks, spill ordering).
 
 static void _deko3d_debug_cb(void *p_userdata, const char *p_context, DkResult p_result, const char *p_message) {
 	FILE *f = fopen(DEKO3D_ERROR_LOG, "a");

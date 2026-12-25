@@ -78,12 +78,23 @@ static String make_text(const char *log_domain, const char *log_level, const cha
 void GDMonoLog::mono_log_callback(const char *log_domain, const char *log_level, const char *message, mono_bool fatal, void *) {
 	FileAccess *f = GDMonoLog::get_singleton()->log_file;
 
+	// Either can be NULL with the .NET runtime.
+	if (!log_domain) {
+		log_domain = "Mono";
+	}
+	if (!log_level) {
+		log_level = "error";
+	}
+
 	if (GDMonoLog::get_singleton()->log_level_id >= get_log_level_id(log_level)) {
 		String text = make_text(log_domain, log_level, message);
 		text += "\n";
 
 		f->seek_end();
 		f->store_string(text);
+#ifdef HORIZON_ENABLED
+		print_error("Mono: " + text.strip_edges()); // Also in the engine log, at once.
+#endif
 	}
 
 	if (fatal) {
@@ -188,6 +199,7 @@ GDMonoLog::GDMonoLog() {
 	singleton = this;
 
 	log_level_id = -1;
+	log_file = NULL; // initialize() may never run (Switch, GDScript games).
 }
 
 GDMonoLog::~GDMonoLog() {

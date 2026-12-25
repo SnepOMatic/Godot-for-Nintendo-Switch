@@ -2,16 +2,21 @@
 /*  switch_crash_handler.c                                                */
 /**************************************************************************/
 /* On a CPU exception (data/instruction abort, ...), write the fault and  */
-/* a frame-pointer backtrace to sdmc:/godot/crash.txt as offsets from the */
-/* NRO base, ready for:                                                   */
-/*   aarch64-none-elf-addr2line -f -C -e bin/godot.switch.*.64 <offsets>  */
-/* (Atmosphère's crash report doesn't list homebrew NROs as modules, so   */
-/* its absolute addresses can't be resolved.)                             */
+/* a frame-pointer backtrace to sdmc:/godot/crash_godot3.txt as offsets   */
+/* from the NRO base. The ELF keeps its symbols (SConstruct), so they     */
+/* resolve against bin/godot.switch.opt.64[.mono].                        */
+/*                                                                        */
+/* The report is written FIRST, with libnx's fs API directly into a       */
+/* static buffer: no malloc, no stdio, no locks. The faulting thread may  */
+/* hold the heap or logger lock (a first version flushed the log first   */
+/* and so never got to write anything). The engine log is flushed after. */
 /**************************************************************************/
 
 #include <switch.h>
 
+#include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 // Handle exceptions ourselves even when no debugger is attached.
 u32 __nx_exception_ignoredebug = 1;
@@ -44,27 +49,59 @@ static int _switch_valid_ptr(u64 p_addr) {
 	return (info.perm & Perm_R) != 0 && info.type != MemType_Unmapped;
 }
 
+static char crash_buf[32768];
+static size_t crash_len = 0;
+
+static void _crash_printf(const char *p_fmt, ...) {
+	if (crash_len >= sizeof(crash_buf) - 1) {
+		return;
+	}
+	va_list ap;
+	va_start(ap, p_fmt);
+	const int n = vsnprintf(crash_buf + crash_len, sizeof(crash_buf) - crash_len, p_fmt, ap);
+	va_end(ap);
+	if (n > 0) {
+		crash_len += (size_t)n;
+		if (crash_len > sizeof(crash_buf) - 1) {
+			crash_len = sizeof(crash_buf) - 1;
+		}
+	}
+}
+
+static void _crash_write_file(const char *path) {
+	FsFileSystem *fs = fsdevGetDeviceFileSystem("sdmc");
+	if (!fs) {
+		return;
+	}
+	fsFsDeleteFile(fs, path);
+	if (R_FAILED(fsFsCreateFile(fs, path, crash_len, 0))) {
+		return;
+	}
+	FsFile file;
+	if (R_FAILED(fsFsOpenFile(fs, path, FsOpenMode_Write, &file))) {
+		return;
+	}
+	fsFileWrite(&file, 0, crash_buf, crash_len, FsWriteOption_Flush);
+	fsFileClose(&file);
+}
+
 void switch_log_flush(void); // os_switch.cpp: write out buffered log lines.
 
 void __libnx_exception_handler(ThreadExceptionDump *p_ctx) {
-	switch_log_flush();
-	FILE *f = fopen("sdmc:/godot/crash.txt", "w");
-	if (!f) {
-		return;
-	}
 	const u64 base = _switch_module_base();
-	fprintf(f, "Godot crash (error_desc=0x%x)\n", (unsigned)p_ctx->error_desc);
-	fprintf(f, "module base: 0x%lx\n", (unsigned long)base);
-	fprintf(f, "pc  0x%lx  (offset 0x%lx)\n", (unsigned long)p_ctx->pc.x, (unsigned long)(p_ctx->pc.x - base));
-	fprintf(f, "lr  0x%lx  (offset 0x%lx)\n", (unsigned long)p_ctx->lr.x, (unsigned long)(p_ctx->lr.x - base));
-	fprintf(f, "sp  0x%lx  far 0x%lx  esr 0x%x\n", (unsigned long)p_ctx->sp.x, (unsigned long)p_ctx->far.x, (unsigned)p_ctx->esr);
+	crash_len = 0;
+	_crash_printf("Godot crash (error_desc=0x%x)\n", (unsigned)p_ctx->error_desc);
+	_crash_printf("module base: 0x%lx\n", (unsigned long)base);
+	_crash_printf("pc  0x%lx  (offset 0x%lx)\n", (unsigned long)p_ctx->pc.x, (unsigned long)(p_ctx->pc.x - base));
+	_crash_printf("lr  0x%lx  (offset 0x%lx)\n", (unsigned long)p_ctx->lr.x, (unsigned long)(p_ctx->lr.x - base));
+	_crash_printf("sp  0x%lx  far 0x%lx  esr 0x%x\n", (unsigned long)p_ctx->sp.x, (unsigned long)p_ctx->far.x, (unsigned)p_ctx->esr);
 	for (int i = 0; i < 29; i++) {
-		fprintf(f, "x%-2d 0x%lx\n", i, (unsigned long)p_ctx->cpu_gprs[i].x);
+		_crash_printf("x%-2d 0x%lx\n", i, (unsigned long)p_ctx->cpu_gprs[i].x);
 	}
 
 	// Frame-pointer chain: [fp] = previous fp, [fp + 8] = return address.
-	fprintf(f, "backtrace offsets:");
-	fprintf(f, " 0x%lx 0x%lx", (unsigned long)(p_ctx->pc.x - base), (unsigned long)(p_ctx->lr.x - base));
+	_crash_printf("backtrace offsets:");
+	_crash_printf(" 0x%lx 0x%lx", (unsigned long)(p_ctx->pc.x - base), (unsigned long)(p_ctx->lr.x - base));
 	u64 fp = p_ctx->fp.x;
 	for (int depth = 0; depth < 48 && _switch_valid_ptr(fp) && _switch_valid_ptr(fp + 8); depth++) {
 		const u64 *frame = (const u64 *)fp;
@@ -72,14 +109,63 @@ void __libnx_exception_handler(ThreadExceptionDump *p_ctx) {
 		if (ret == 0) {
 			break;
 		}
-		fprintf(f, " 0x%lx", (unsigned long)(ret - base));
+		_crash_printf(" 0x%lx", (unsigned long)(ret - base));
 		if (frame[0] <= fp) {
 			break; // Frames must move up the stack.
 		}
 		fp = frame[0];
 	}
-	fprintf(f, "\n");
-	fclose(f);
+	_crash_printf("\n");
+	_crash_write_file("/godot/crash_godot3.txt");
+
+	// The process ends when this returns; with GPU work in flight that can lock up the
+	// console, so let it drain.
+	svcSleepThread(250000000ULL);
+
+	// Last, as it may block on a lock the faulting thread holds.
+	switch_log_flush();
+}
+
+// Hang report (switch_exit.c's watchdog, when closing takes too long): where every engine
+// thread is, to sdmc:/godot/hang_godot3.txt. Same offsets as the crash report.
+void godot_switch_hang_dump_begin(void) {
+	crash_len = 0;
+	_crash_printf("Godot hang while closing\nmodule base: 0x%lx\n", (unsigned long)_switch_module_base());
+}
+
+void godot_switch_hang_dump_thread(const char *p_name, Handle p_thread) {
+	const u64 base = _switch_module_base();
+	if (R_FAILED(svcSetThreadActivity(p_thread, ThreadActivity_Paused))) {
+		return;
+	}
+	static ThreadContext ctx;
+	Result rc = svcGetThreadContext3(&ctx, p_thread);
+	for (int i = 0; R_FAILED(rc) && i < 20; i++) { // Pausing isn't immediate.
+		svcSleepThread(1000000ULL);
+		rc = svcGetThreadContext3(&ctx, p_thread);
+	}
+	_crash_printf("%s 0x%x backtrace offsets:", p_name, p_thread);
+	if (R_SUCCEEDED(rc)) {
+		_crash_printf(" 0x%lx 0x%lx", (unsigned long)(ctx.pc.x - base), (unsigned long)(ctx.lr - base));
+		u64 fp = ctx.fp;
+		for (int depth = 0; depth < 40 && _switch_valid_ptr(fp) && _switch_valid_ptr(fp + 8); depth++) {
+			const u64 *frame = (const u64 *)fp;
+			if (frame[1] == 0) {
+				break;
+			}
+			_crash_printf(" 0x%lx", (unsigned long)(frame[1] - base));
+			if (frame[0] <= fp) {
+				break;
+			}
+			fp = frame[0];
+		}
+	}
+	_crash_printf("\n");
+	svcSetThreadActivity(p_thread, ThreadActivity_Runnable);
+}
+
+void godot_switch_hang_dump_end(void) {
+	_crash_write_file("/godot/hang_godot3.txt");
 }
 
 // For the startup log line (GDB: add-symbol-file <elf> -o <base>).

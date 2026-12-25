@@ -741,6 +741,7 @@ void OS_Switch::key(uint32_t p_key, bool p_pressed) {
 };
 
 extern "C" bool switch_exit_requested(void); // switch_exit.c
+extern "C" bool switch_exit_file_requested(void); // switch_exit.c: sdmc:/switch/exit_request
 bool switch_clocks_boost_enabled(); // godot_switch.cpp: --switch-clocks=boost
 void switch_clocks_apply(bool p_docked);
 
@@ -768,7 +769,7 @@ void OS_Switch::run() {
 
 	int last_operation_mode = appletGetOperationMode();
 
-	while (appletMainLoop()) {
+	while (appletMainLoop() && !switch_exit_file_requested()) {
 		if (switch_clocks_boost_enabled()) {
 			// Docking/undocking resets the clocks to the new mode's profile.
 			const int mode = appletGetOperationMode();
@@ -777,6 +778,7 @@ void OS_Switch::run() {
 				last_operation_mode = mode;
 			}
 		}
+		input->set_touch_right_click(joypad->is_held(HidNpadButton_ZL)); // ZL + tap = right click.
 		if (g_swkbd_open) {
 			for (int i = 0; i < last_touch_count; i++) {
 				Ref<InputEventScreenTouch> st;
@@ -801,6 +803,7 @@ void OS_Switch::run() {
 							st->set_index(i);
 							st->set_position(pos);
 							st->set_pressed(true);
+							last_touch_pos[i] = pos; // For the release, if it doesn't move.
 							input->parse_input_event(st);
 						}
 					} else // lost touches
@@ -833,6 +836,7 @@ void OS_Switch::run() {
 		}
 
 		joypad->process();
+		input->flush_touch_mouse_buttons(); // Before new events: clicks of earlier frames.
 		input->flush_buffered_events();
 
 		swkbdInlineUpdate(&inline_keyboard, NULL);

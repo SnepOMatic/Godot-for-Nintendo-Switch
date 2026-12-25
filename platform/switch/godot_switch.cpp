@@ -261,6 +261,8 @@ int main(int argc, char *argv[]) {
 			switch_profile_enabled = true;
 		} else if (strcmp(a, "--switch-physics-thread") == 0) {
 			switch_physics_thread = true;
+		} else if (strcmp(a, "--switch-dotnet") == 0) {
+			// C# game: already acted on in __libnx_initheap (switch_dotnet.cpp).
 		} else if (strcmp(a, "--switch-log") == 0) {
 			switch_file_log = true;
 #ifdef DEKO3D_ENABLED

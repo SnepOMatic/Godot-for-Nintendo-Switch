@@ -147,6 +147,8 @@ String realpath(const String &p_path) {
 		return p_path;
 
 	return result.simplify_path();
+#else
+	return p_path; // No symbolic links (Switch).
 #endif
 }
 
@@ -209,7 +211,12 @@ String relative_to(const String &p_path, const String &p_relative_to) {
 }
 
 String get_csharp_project_name() {
-	String name = GLOBAL_GET("mono/project/assembly_name");
+	// Games exported before this setting existed don't have it. GLOBAL_GET would return
+	// a null Variant then, which converts to the string "Null", not to an empty one.
+	String name;
+	if (ProjectSettings::get_singleton()->has_setting("mono/project/assembly_name")) {
+		name = GLOBAL_GET("mono/project/assembly_name");
+	}
 	if (name.empty()) {
 		name = GLOBAL_GET("application/config/name");
 		name = OS::get_singleton()->get_safe_dir_name(name);

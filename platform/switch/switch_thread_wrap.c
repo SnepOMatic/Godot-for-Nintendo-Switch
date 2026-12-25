@@ -71,6 +71,22 @@ int godot_switch_pause_stray_threads(void) {
 	return count;
 }
 
+void godot_switch_hang_dump_thread(const char *p_name, Handle p_thread); // switch_crash_handler.c
+
+// Adds every registered thread to the hang report. Best effort: skipped if a stuck
+// thread holds the list's lock.
+void godot_switch_hang_dump_threads(void) {
+	if (!mutexTryLock(&_godot_switch_threads_lock)) {
+		return;
+	}
+	for (int i = 0; i < GODOT_SWITCH_MAX_TRACKED_THREADS; i++) {
+		if (_godot_switch_threads[i] != 0) {
+			godot_switch_hang_dump_thread("thread", _godot_switch_threads[i]);
+		}
+	}
+	mutexUnlock(&_godot_switch_threads_lock);
+}
+
 // Appends a line to sdmc:/godot/exit_trace.txt (plain stdio: works after the
 // engine's loggers are gone). Truncated by the first call of each run.
 void godot_switch_exit_trace(const char *p_msg) {

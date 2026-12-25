@@ -1,6 +1,9 @@
 #!/usr/bin/env python
 
+import os
 import version
+
+from SCons.Script import Copy
 
 Import("env")
 
@@ -19,20 +22,45 @@ files = [
     "switch_exit.c",
 ]
 
+dotnet = env.get("switch_dotnet", False)  # Set by modules/mono/config.py.
+if dotnet:
+    # C# (see switch_dotnet.cpp): our glue plus mono-nx's static "dlopen" tables and
+    # ICU/IO helpers, compiled here (objects stay in this tree).
+    env.Append(CPPDEFINES=["SWITCH_DOTNET_ENABLED"])
+    env_dotnet = env.Clone()
+    shared = env["mono_nx_root_abs"] + "/native/shared"
+    env_dotnet.Append(CPPPATH=[env["mono_nx_include"], shared, env["mono_nx_root_abs"] + "/icu/libnx/include"])
+    env_dotnet.Append(CPPDEFINES=[("U_DISABLE_RENAMING", 1)])
+    files.append(env_dotnet.Object("switch_dotnet.cpp"))
+    for src in ["dl_shim.c", "dl_shim_dotnet.c", "dl_shim_libnx.c", "io_util.c", "io_shims.c"]:
+        files.append(env_dotnet.Object("#platform/switch/mononx_" + src.replace(".c", ""), shared + "/" + src))
+
+nro = "#bin/switch_" + env["target"] + (".mono" if dotnet else "") + ".nro"
 prog = env.add_program("#bin/godot", files)
 build_target = env["target"]
 env.Command(
-    "#bin/switch_" + env["target"] + ".nro",
+    nro,
     prog,
     "/opt/devkitpro/tools/bin/elf2nro $SOURCE $TARGET --icon=platform/switch/icon.jpg --nacp=platform/switch/nacp_default.nacp --romfsdir=platform/switch/romfs",
 )
-env.Depends(target="#bin/switch_" + env["target"] + ".nro", dependency="nacp_default.nacp")
+env.Depends(target=nro, dependency="nacp_default.nacp")
 
-version_str = "{}.{}.{}-{}".format(version.major, version.minor, version.patch, version.status)
+if dotnet:
+    # GodotSharp.dll must match the engine's generated glue, so it ships inside the NRO.
+    sharp = env.Command(
+        "#platform/switch/romfs/dotnet/GodotSharp.dll", "#bin/GodotSharp_switch/GodotSharp.dll", Copy("$TARGET", "$SOURCE")
+    )
+    env.Depends(target=nro, dependency=sharp)
+
+# "3.6.3-b101" for a release (the build number is set by .github/workflows/switch_release.yml),
+# "3.6.3-dev" for any other build. engine-picker reads this to look for updates. Max. 15 characters.
+version_str = "{}.{}.{}".format(version.major, version.minor, version.patch)
+build_number = os.environ.get("SWITCH_BUILD_NUMBER", "")
+version_str += "-b" + build_number if build_number else "-dev"
 
 env.Command(
     "nacp_default.nacp",
-    None,
+    env.Value(version_str),  # Rebuilt when it changes.
     "/opt/devkitpro/tools/bin/nacptool --create Godot 'Stary & Cpasjuste' " + version_str + " $TARGET",
 )
 

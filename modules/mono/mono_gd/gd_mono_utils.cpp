@@ -431,7 +431,37 @@ void debug_unhandled_exception(MonoException *p_exc) {
 }
 
 void print_unhandled_exception(MonoException *p_exc) {
+#ifdef HORIZON_ENABLED
+	// Mono would print to a console nobody sees here. First what can be had without running
+	// any C# code (type and raw message), then ToString() for the stack trace: that may throw
+	// too, and must never bring us back here for good.
+	static thread_local bool printing = false;
+
+	MonoClass *klass = mono_object_get_class((MonoObject *)p_exc);
+	String text = String::utf8(mono_class_get_namespace(klass)) + "." + String::utf8(mono_class_get_name(klass));
+	MonoClassField *msg_field = mono_class_get_field_from_name(mono_get_exception_class(), "_message");
+	if (msg_field) {
+		MonoString *msg = NULL;
+		mono_field_get_value((MonoObject *)p_exc, msg_field, &msg);
+		if (msg) {
+			text += ": " + GDMonoMarshal::mono_string_to_godot(msg);
+		}
+	}
+	ERR_PRINT("C# exception: " + text);
+
+	if (printing) {
+		return;
+	}
+	printing = true;
+	MonoObject *str_exc = NULL;
+	MonoString *str = mono_object_to_string((MonoObject *)p_exc, &str_exc);
+	if (str && !str_exc) {
+		ERR_PRINT("C# exception details: " + GDMonoMarshal::mono_string_to_godot(str));
+	}
+	printing = false;
+#else
 	mono_print_unhandled_exception((MonoObject *)p_exc);
+#endif
 }
 
 void set_pending_exception(MonoException *p_exc) {

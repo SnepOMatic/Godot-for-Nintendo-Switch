@@ -70,6 +70,19 @@ class InputDefault : public Input {
 
 	int mouse_from_touch_index;
 
+#ifdef HORIZON_ENABLED
+	// Mouse clicks emulated from touches, held back until the pointer has "arrived": see
+	// flush_touch_mouse_buttons().
+	struct TouchMouseButton {
+		Ref<InputEvent> event;
+		uint64_t physics_frame = 0; // Earliest one to send it in.
+		uint64_t ticks_usec = 0; // When it happened.
+	};
+	List<TouchMouseButton> touch_mouse_buttons;
+	bool touch_right_click = false; // ZL is held: a tap is a right click.
+	int touch_mouse_button = BUTTON_LEFT; // The one the current touch presses.
+#endif
+
 	struct SpeedTrack {
 		uint64_t last_tick;
 		Vector2 speed;
@@ -311,6 +324,10 @@ public:
 	void set_fallback_mapping(String p_guid);
 
 	virtual void flush_buffered_events();
+#ifdef HORIZON_ENABLED
+	void flush_touch_mouse_buttons(bool p_all = false);
+	void set_touch_right_click(bool p_enable) { touch_right_click = p_enable; }
+#endif
 	virtual bool is_using_input_buffering();
 	virtual void set_use_input_buffering(bool p_enable);
 	virtual bool is_using_accumulated_input();

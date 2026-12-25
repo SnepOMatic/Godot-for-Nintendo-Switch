@@ -39,7 +39,8 @@
 #include "gd_mono_method.h"
 #include "gd_mono_utils.h"
 
-#if !defined(JAVASCRIPT_ENABLED) && !defined(IPHONE_ENABLED)
+// Unmanaged thunks need code generation; on the Switch Mono only interprets.
+#if !defined(JAVASCRIPT_ENABLED) && !defined(IPHONE_ENABLED) && !defined(HORIZON_ENABLED)
 #define HAVE_METHOD_THUNKS
 #endif
 

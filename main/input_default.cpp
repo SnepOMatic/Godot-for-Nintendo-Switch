@@ -436,15 +436,43 @@ void InputDefault::_parse_input_event_impl(const Ref<InputEvent> &p_event, bool 
 				button_event->set_global_position(st->get_position());
 				button_event->set_pressed(st->is_pressed());
 				button_event->set_canceled(st->is_canceled());
-				button_event->set_button_index(BUTTON_LEFT);
+#ifdef HORIZON_ENABLED
+				if (st->is_pressed()) { // The release goes to the same button, whatever ZL does by then.
+					touch_mouse_button = touch_right_click ? BUTTON_RIGHT : BUTTON_LEFT;
+				}
+				const int touch_button = touch_mouse_button;
+#else
+				const int touch_button = BUTTON_LEFT;
+#endif
+				button_event->set_button_index(touch_button);
 				button_event->set_doubleclick(st->is_double_tap());
 				if (st->is_pressed()) {
-					button_event->set_button_mask(mouse_button_mask | (1 << (BUTTON_LEFT - 1)));
+					button_event->set_button_mask(mouse_button_mask | (1 << (touch_button - 1)));
 				} else {
-					button_event->set_button_mask(mouse_button_mask & ~(1 << (BUTTON_LEFT - 1)));
+					button_event->set_button_mask(mouse_button_mask & ~(1 << (touch_button - 1)));
 				}
 
+#ifdef HORIZON_ENABLED
+				if (st->is_pressed()) {
+					// A mouse gets to a place before it clicks there; a finger doesn't. Move the
+					// pointer first, so what it left and what it's over are told so.
+					Ref<InputEventMouseMotion> arrive_event;
+					arrive_event.instance();
+					arrive_event->set_device(InputEvent::DEVICE_ID_TOUCH_MOUSE);
+					arrive_event->set_position(st->get_position());
+					arrive_event->set_global_position(st->get_position());
+					arrive_event->set_relative(st->get_position() - mouse_pos);
+					arrive_event->set_button_mask(mouse_button_mask);
+					_parse_input_event_impl(arrive_event, true);
+				}
+				TouchMouseButton held;
+				held.event = button_event;
+				held.physics_frame = Engine::get_singleton()->get_physics_frames() + 1;
+				held.ticks_usec = OS::get_singleton()->get_ticks_usec();
+				touch_mouse_buttons.push_back(held);
+#else
 				_parse_input_event_impl(button_event, true);
+#endif
 			}
 		}
 	}
@@ -680,6 +708,9 @@ bool InputDefault::is_emulating_touch_from_mouse() const {
 // if the OS or its abstraction class hasn't properly reported that touch pointers raised
 void InputDefault::ensure_touch_mouse_raised() {
 	_THREAD_SAFE_METHOD_
+#ifdef HORIZON_ENABLED
+	flush_touch_mouse_buttons(true);
+#endif
 	if (mouse_from_touch_index != -1) {
 		mouse_from_touch_index = -1;
 
@@ -690,8 +721,13 @@ void InputDefault::ensure_touch_mouse_raised() {
 		button_event->set_position(mouse_pos);
 		button_event->set_global_position(mouse_pos);
 		button_event->set_pressed(false);
-		button_event->set_button_index(BUTTON_LEFT);
-		button_event->set_button_mask(mouse_button_mask & ~(1 << (BUTTON_LEFT - 1)));
+#ifdef HORIZON_ENABLED
+		const int touch_button = touch_mouse_button;
+#else
+		const int touch_button = BUTTON_LEFT;
+#endif
+		button_event->set_button_index(touch_button);
+		button_event->set_button_mask(mouse_button_mask & ~(1 << (touch_button - 1)));
 
 		_parse_input_event_impl(button_event, true);
 	}
@@ -793,6 +829,30 @@ void InputDefault::flush_buffered_events() {
 		_parse_input_event_impl(e, false);
 	}
 }
+
+#ifdef HORIZON_ENABLED
+// Physics objects learn about the pointer entering or leaving them (mouse_entered,
+// mouse_exited) in the next physics frame, so a click emulated from a touch waits for one.
+// Games made for a mouse, which remember what's hovered, otherwise take a tap somewhere
+// else for a click on the last thing touched. Called once per main loop iteration; sends at
+// most one event, so a short tap is still seen as pressed for a frame.
+void InputDefault::flush_touch_mouse_buttons(bool p_all) {
+	_THREAD_SAFE_METHOD_
+
+	while (touch_mouse_buttons.front()) {
+		const TouchMouseButton held = touch_mouse_buttons.front()->get();
+		if (!p_all && Engine::get_singleton()->get_physics_frames() < held.physics_frame &&
+				OS::get_singleton()->get_ticks_usec() - held.ticks_usec < 100000) {
+			return;
+		}
+		touch_mouse_buttons.pop_front();
+		_parse_input_event_impl(held.event, true);
+		if (!p_all) {
+			return;
+		}
+	}
+}
+#endif
 
 bool InputDefault::is_using_input_buffering() {
 	return use_input_buffering;

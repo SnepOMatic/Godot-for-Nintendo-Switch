@@ -572,9 +572,9 @@ ShaderLanguage::Token ShaderLanguage::_get_token() {
 									exponent_found = true;
 									lut_case = CASE_EXPONENT;
 								} else if (symbol == 'f' && !hexa_found) {
-									if (!period_found && !exponent_found) {
-										error = true;
-									}
+									// "2f" (no period) is accepted, as in Godot 3.3: games made with it use it.
+									// Upstream 3.6 rejects it, and the whole shader with it. The backends
+									// print constants from their value, so it reaches GLSL as "2.0".
 									float_suffix_found = true;
 									end_suffix_found = true;
 									lut_case = CASE_NONE;

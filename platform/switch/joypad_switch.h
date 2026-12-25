@@ -48,6 +48,15 @@ public:
 	JoypadSwitch(InputDefault *in);
 	~JoypadSwitch();
 	void process();
+	// True if any controller holds one of these buttons (state of the last process()).
+	bool is_held(u64 p_buttons) const {
+		for (int i = 0; i < JOYPADS_MAX; i++) {
+			if (padGetButtons(&pads[i]) & p_buttons) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 private:
 	InputDefault *input;
