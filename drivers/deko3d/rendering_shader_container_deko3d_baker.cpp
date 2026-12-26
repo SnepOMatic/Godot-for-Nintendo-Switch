@@ -41,7 +41,7 @@
 
 #include "rendering_shader_container_deko3d.h"
 
-#ifdef DEKO3D_RUNTIME_SHADER_COMPILE
+#if defined(DEKO3D_RUNTIME_SHADER_COMPILE) || defined(DEKO3D_UAM_LINKED)
 #include "deko3d_uam.h"
 #endif
 
@@ -737,8 +737,10 @@ static String _spirv_to_glsl(const Span<uint32_t> &p_spirv, const HashMap<uint64
 }
 
 // Runs uam to compile a GLSL source file into a DKSH module.
-#ifdef DEKO3D_RUNTIME_SHADER_COMPILE
-// On the Switch: uam linked in as a library (thirdparty/uam), compiled in memory.
+#if defined(DEKO3D_RUNTIME_SHADER_COMPILE) || defined(DEKO3D_UAM_LINKED)
+// On the Switch, and in the PC baker (DEKO3D_UAM_LINKED): our uam fork
+// (thirdparty/uam) linked in as a library and compiled in memory, so a PC bake
+// produces exactly the code the Switch would compile itself.
 static bool _run_uam(RenderingDeviceCommons::ShaderStage p_stage, const String &p_glsl, PackedByteArray &r_dksh) {
 	Deko3dUamStage stage;
 	switch (p_stage) {
@@ -773,12 +775,18 @@ static bool _run_uam(RenderingDeviceCommons::ShaderStage p_stage, const String &
 	memcpy(r_dksh.ptrw(), res.dksh, res.dksh_size);
 	// Occupancy facts (the shader's name is on the "deko3d MISS" line that follows):
 	// a Maxwell SM has 64K registers, so warps/SM = 65536 / (32 * gprs), capped at 64.
-	print_line(vformat("deko3d uam: %s gprs=%d (max %d warps/SM) scratch/warp=%d code=%d",
+#ifdef DEKO3D_RUNTIME_SHADER_COMPILE
+	print_line(
+#else
+	print_verbose( // The PC bake compiles thousands of stages.
+#endif
+			vformat("deko3d uam: %s gprs=%d (max %d warps/SM) scratch/warp=%d code=%d",
 			_uam_stage_arg(p_stage), (int)res.num_gprs, res.num_gprs ? (int)MIN(64u, 65536u / (32u * ((res.num_gprs + 7u) & ~7u))) : 0,
 			(int)res.scratch_per_warp, (int)res.code_size));
 	deko3d_uam_free(res);
 	const uint64_t usec = OS::get_singleton()->get_ticks_usec() - t0;
 	print_verbose(vformat("deko3d: compiled %s stage on device (%d bytes, %.1f ms)", _uam_stage_arg(p_stage), r_dksh.size(), usec / 1000.0));
+#ifdef DEKO3D_RUNTIME_SHADER_COMPILE
 	if (usec > 20000000) {
 		// Pathologically slow for uam (most stages take < 10 s): keep the GLSL so
 		// it can be examined / reproduced with the host uam.
@@ -792,6 +800,7 @@ static bool _run_uam(RenderingDeviceCommons::ShaderStage p_stage, const String &
 			print_line(vformat("deko3d: uam took %d s for a %s stage; GLSL saved to %s", (int)(usec / 1000000), _uam_stage_arg(p_stage), path));
 		}
 	}
+#endif
 	return true;
 }
 #else

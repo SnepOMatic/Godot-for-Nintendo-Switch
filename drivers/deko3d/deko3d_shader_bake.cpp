@@ -32,13 +32,18 @@
 
 #include "deko3d_shader_bake.h"
 
+#include "deko3d_cache_tag.h"
+#include "deko3d_spec.h"
+#include "deko3d_uam.h"
 #include "rendering_shader_container_deko3d.h"
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/pck_packer.h"
 #include "core/io/resource_loader.h"
+#include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "core/os/mutex.h"
 #include "core/os/time.h"
 #include "core/templates/hash_set.h"
 #include "core/object/message_queue.h"
@@ -50,9 +55,10 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/rendering_shader_library.h"
 
-// The deko3d driver name, matched by version_get_cache_file_relative_path so the
-// on-device loader looks up the same path.
-static const char *DEKO3D_API_NAME = "deko3d";
+// The deko3d driver name plus the compiler version, matched by
+// ShaderRD::_get_cache_file_path so the on-device loader looks up the same path
+// (and ignores packs baked by an older compiler).
+static const char *DEKO3D_API_NAME = "deko3d-" DEKO3D_COMPILER_TAG;
 
 // Where the on-device engine looks for the read-only baked cache.
 static const String SHADER_CACHE_RES_ROOT = "res://.godot/shader_cache";
@@ -68,7 +74,7 @@ static void _deko3d_preload_project_resources(List<Node *> &r_kept_instances) {
 	// Resource extensions worth loading. Loading a PackedScene or Mesh also loads
 	// its embedded sub-resource materials, which is what registers the shaders;
 	// we do NOT instantiate anything.
-	static const char *kExts[] = { "material", "tres", "res", "mesh", "scn", "tscn", "obj", "gltf", "glb", nullptr };
+	static const char *kExts[] = { "material", "tres", "res", "mesh", "scn", "tscn", "obj", "gltf", "glb", "gdshader", "shader", nullptr };
 	auto is_wanted = [](const String &p_ext) {
 		for (int i = 0; kExts[i] != nullptr; i++) {
 			if (p_ext == kExts[i]) {
@@ -105,12 +111,23 @@ static void _deko3d_preload_project_resources(List<Node *> &r_kept_instances) {
 			// Exported projects ship imported assets as remaps/import sidecars;
 			// the loadable resource path is the sidecar's base name.
 			String ext = full.get_extension().to_lower();
+			bool sidecar = false;
 			if (ext == "remap" || ext == "import") {
 				full = full.get_basename();
 				ext = full.get_extension().to_lower();
+				sidecar = true;
 			}
 			if (is_wanted(ext)) {
 				to_load.insert(full);
+			} else if (sidecar) {
+				// Imported 3D models (.blend, .fbx, .dae, ...) and anything else
+				// that imports as a scene, mesh, material or shader: what it
+				// imports as decides, not the source file's extension.
+				const String type = ResourceLoader::get_resource_type(full);
+				if (!type.is_empty() && (ClassDB::is_parent_class(type, "PackedScene") || ClassDB::is_parent_class(type, "Mesh") ||
+												ClassDB::is_parent_class(type, "Material") || ClassDB::is_parent_class(type, "Shader"))) {
+					to_load.insert(full);
+				}
 			}
 		}
 		d->list_dir_end();
@@ -162,6 +179,117 @@ static void _deko3d_preload_project_resources(List<Node *> &r_kept_instances) {
 	print_line(vformat("deko3d bake: preloaded %d of %d candidate project resource(s) to register materials.", loaded, (int)to_load.size()));
 }
 
+// --- Pipeline specialization variants (--deko3d-capture) --------------------
+// While a capture runs, every pipeline created with specialization constants is
+// recorded (RD shader + values). At bake time each recorded RD shader is matched
+// to its (ShaderRD, version, variant), and the variant's baked container gives
+// the stage GLSL the Switch would specialize; compiling it with the same defines
+// yields the .dkspec file the Switch would otherwise compile on first use.
+
+struct Deko3dCapturedSpec {
+	RID shader;
+	Vector<RenderingDeviceCommons::PipelineSpecializationConstant> constants;
+};
+static Mutex s_capture_mutex;
+static LocalVector<Deko3dCapturedSpec> s_captured_specs;
+static HashSet<String> s_captured_spec_keys;
+
+void deko3d_capture_note_pipeline(RID p_shader, const Vector<RenderingDeviceCommons::PipelineSpecializationConstant> &p_constants) {
+	if (!ShaderRD::keep_versions_for_capture || p_constants.is_empty() || !p_shader.is_valid()) {
+		return;
+	}
+	String key = itos((int64_t)p_shader.get_id());
+	for (const RenderingDeviceCommons::PipelineSpecializationConstant &c : p_constants) {
+		key += vformat("|%d:%d:%d", (int64_t)c.constant_id, (int)c.type, (int64_t)c.int_value);
+	}
+	MutexLock lock(s_capture_mutex);
+	if (s_captured_spec_keys.has(key)) {
+		return;
+	}
+	s_captured_spec_keys.insert(key);
+	s_captured_specs.push_back({ p_shader, p_constants });
+}
+
+static Deko3dUamStage _deko3d_uam_stage(RenderingDeviceCommons::ShaderStage p_stage) {
+	switch (p_stage) {
+		case RenderingDeviceCommons::SHADER_STAGE_FRAGMENT:
+			return DEKO3D_UAM_FRAGMENT;
+		case RenderingDeviceCommons::SHADER_STAGE_COMPUTE:
+			return DEKO3D_UAM_COMPUTE;
+		default:
+			return DEKO3D_UAM_VERTEX; // As the driver does (only vertex/fragment/compute specialize).
+	}
+}
+
+// Writes the .dkspec files of one baked variant for the recorded constant sets,
+// exactly as RenderingDeviceDriverDeko3d::_specialize_pipeline would on device.
+// Returns the number of files written.
+static uint32_t _deko3d_bake_spec_variants(const Ref<RenderingShaderContainer> &p_container, const LocalVector<uint32_t> &p_specs, const String &p_out_dir, uint32_t &r_failed) {
+	HashMap<uint32_t, String> types;
+	uint64_t glsl_hash = 0;
+	LocalVector<CharString> glsl;
+	LocalVector<RenderingDeviceCommons::ShaderStage> kinds;
+	bool any_glsl = false;
+	for (const RenderingShaderContainer::Shader &cs : p_container->shaders) {
+		Vector<uint8_t> dksh;
+		dksh.resize(cs.code_decompressed_size);
+		if (!p_container->decompress_code(cs.code_compressed_bytes.ptr(), cs.code_compressed_bytes.size(), cs.code_compression_flags, dksh.ptrw(), cs.code_decompressed_size)) {
+			return 0;
+		}
+		CharString g;
+		deko3d_spec_take_glsl(dksh.ptr(), dksh.size(), types, glsl_hash, g);
+		any_glsl |= g.length() > 0;
+		glsl.push_back(g);
+		kinds.push_back(cs.shader_stage);
+	}
+	if (types.is_empty() || !any_glsl) {
+		return 0;
+	}
+	const String name = String(p_container->shader_name.get_data());
+
+	uint32_t written = 0;
+	HashSet<String> done;
+	for (uint32_t idx : p_specs) {
+		const Deko3dCapturedSpec &spec = s_captured_specs[idx];
+		const String defines = deko3d_spec_defines(types, spec.constants);
+		if (done.has(defines)) {
+			continue;
+		}
+		done.insert(defines);
+		const String path = p_out_dir.path_join(deko3d_spec_key(name, glsl_hash, defines) + ".dkspec");
+		if (FileAccess::exists(path)) {
+			continue;
+		}
+		LocalVector<Vector<uint8_t>> blobs;
+		bool ok = true;
+		for (uint32_t s = 0; s < glsl.size() && ok; s++) {
+			Vector<uint8_t> b;
+			if (glsl[s].length() > 0) {
+				const CharString src = deko3d_spec_source(glsl[s], defines).utf8();
+				Deko3dUamResult res = deko3d_uam_compile(_deko3d_uam_stage(kinds[s]), src.get_data());
+				if (res.ok) {
+					b.resize(res.dksh_size);
+					memcpy(b.ptrw(), res.dksh, res.dksh_size);
+				} else {
+					// The Switch would log this and keep the general shader: same here.
+					print_line(vformat("deko3d bake: specialization of '%s' stage %d failed to compile; the Switch will use the general shader.", name, (int)s));
+					ok = false;
+				}
+				deko3d_uam_free(res);
+			}
+			blobs.push_back(b);
+		}
+		if (!ok) {
+			r_failed++;
+			continue;
+		}
+		if (deko3d_spec_store(path, blobs)) {
+			written++;
+		}
+	}
+	return written;
+}
+
 Error deko3d_bake_shaders(const String &p_output_pck) {
 	RenderingShaderContainerFormatDeko3d format;
 
@@ -185,6 +313,7 @@ Error deko3d_bake_shaders(const String &p_output_pck) {
 	// the shaders already registered at startup and misses the main scene shaders.
 	if (RendererSceneRenderRD::get_singleton() != nullptr) {
 		BitField<RenderingShaderLibrary::FeatureBits> features;
+		features.clear(); // BitField's default constructor leaves it uninitialised.
 		features.set_flag(RenderingShaderLibrary::FEATURE_ADVANCED_BIT);
 		features.set_flag(RenderingShaderLibrary::FEATURE_FP32_BIT);
 		// Multiview and FP16 are intentionally NOT enabled. The Switch build sets
@@ -202,6 +331,22 @@ Error deko3d_bake_shaders(const String &p_output_pck) {
 	// aren't freed before we enumerate them; they leak until the tool exits (fine).
 	List<Node *> kept_instances;
 	_deko3d_preload_project_resources(kept_instances);
+
+	// Spec variants recorded during a capture, by RD shader.
+	HashMap<RID, LocalVector<uint32_t>> specs_by_shader;
+	{
+		MutexLock lock(s_capture_mutex);
+		for (uint32_t i = 0; i < s_captured_specs.size(); i++) {
+			specs_by_shader[s_captured_specs[i].shader].push_back(i);
+		}
+	}
+	const String spec_dir = p_output_pck + ".spec";
+	uint32_t spec_written = 0;
+	uint32_t spec_failed = 0;
+	if (!specs_by_shader.is_empty()) {
+		DirAccess::make_dir_recursive_absolute(spec_dir);
+		print_line(vformat("deko3d bake: %d pipeline specialization(s) recorded during play, on %d shader(s).", (int)s_captured_specs.size(), (int)specs_by_shader.size()));
+	}
 
 	// Bakes every enabled group/variant of one (shader, version) pair into the pack.
 	auto bake_version = [&](ShaderRD *shader, RID version) {
@@ -259,6 +404,15 @@ Error deko3d_bake_shaders(const String &p_output_pck) {
 				}
 				variant_data.write[v] = container->to_bytes();
 				group_baked++;
+
+				if (!specs_by_shader.is_empty()) {
+					// The RD shader this variant got on the PC: what the recorded pipelines name.
+					const RID rd_shader = shader->version_get_shader(version, v);
+					const LocalVector<uint32_t> *specs = specs_by_shader.getptr(rd_shader);
+					if (specs) {
+						spec_written += _deko3d_bake_spec_variants(container, *specs, spec_dir, spec_failed);
+					}
+				}
 			}
 
 			print_line(vformat("deko3d bake:   %s group %d: %d/%d variants baked. [%s]", String(shader->get_name()), (int)g, group_baked, group_total, cache_path));
@@ -333,6 +487,9 @@ Error deko3d_bake_shaders(const String &p_output_pck) {
 	ERR_FAIL_COND_V_MSG(ferr != OK, ferr, "deko3d bake: failed to flush pck " + p_output_pck);
 
 	print_line(vformat("deko3d bake: wrote %d shader group(s) to %s (%d variant(s) failed, %d XR multiview variant(s) skipped).", baked_groups, p_output_pck, failed_variants, skipped_multiview));
+	if (!specs_by_shader.is_empty()) {
+		print_line(vformat("deko3d bake: wrote %d specialization variant(s) to %s (%d failed to compile).", spec_written, spec_dir, spec_failed));
+	}
 	return baked_groups > 0 ? OK : ERR_CANT_CREATE;
 }
 

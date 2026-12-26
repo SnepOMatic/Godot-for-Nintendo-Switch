@@ -49,6 +49,10 @@ void deko3d_shader_progress_done();
 #include "core/version.h"
 #include "servers/rendering/shader_include_db.h"
 
+#if defined(DEKO3D_ENABLED) || defined(DEKO3D_SHADER_BAKER)
+#include "drivers/deko3d/deko3d_cache_tag.h"
+#endif
+
 #define ENABLE_SHADER_CACHE 1
 
 void ShaderRD::_add_stage(const char *p_code, StageType p_stage_type) {
@@ -813,6 +817,15 @@ String ShaderRD::_get_cache_file_relative_path(Version *p_version, int p_group, 
 
 String ShaderRD::_get_cache_file_path(Version *p_version, int p_group, const String &p_api_name, bool p_user_dir) {
 	const String &shader_cache_dir = p_user_dir ? shader_cache_user_dir : shader_cache_res_dir;
+#if defined(DEKO3D_ENABLED) || defined(DEKO3D_SHADER_BAKER)
+	// A baked deko3d pack (res://) names its files after the compiler that made
+	// them ("deko3d-uam7"): a pack from an older engine then simply misses, and
+	// the shader compiles on the Switch, instead of loading stale code. The
+	// on-device cache (user dir) is versioned by its directory instead.
+	if (!p_user_dir && p_api_name == "deko3d") {
+		return shader_cache_dir.path_join(_get_cache_file_relative_path(p_version, p_group, "deko3d-" DEKO3D_COMPILER_TAG));
+	}
+#endif
 	String relative_path = _get_cache_file_relative_path(p_version, p_group, p_api_name);
 	return shader_cache_dir.path_join(relative_path);
 }

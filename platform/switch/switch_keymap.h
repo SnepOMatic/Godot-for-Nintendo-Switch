@@ -67,7 +67,8 @@ public:
 	void load();
 	bool is_active() const { return !bindings.is_empty(); }
 	bool joypad_enabled() const { return send_joypad; }
-	void process(Input *p_input, PadState *p_pad);
+	// p_ignore: buttons treated as released (e.g. '-' while a text field is edited).
+	void process(Input *p_input, PadState *p_pad, u64 p_ignore = 0);
 };
 
 // Virtual mouse position the keymap's mouse events use (screen centre).

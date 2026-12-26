@@ -256,6 +256,13 @@ private:
 	GpuAlloc _gpu_alloc(GpuAllocKind p_kind, uint64_t p_size, uint64_t p_align);
 	void _gpu_release(GpuAlloc &p_alloc);
 
+	// Timestamp query pool: p_query_count 16-byte deko3d counter reports
+	// (DkCounter_Timestamp writes {value, timestamp}), CPU-readable.
+	struct TimestampPoolInfo {
+		GpuAlloc mem;
+		uint32_t count = 0;
+	};
+
 	struct BufferInfo {
 		GpuAlloc mem;
 		uint64_t size = 0; // For dynamic-persistent buffers: the size of ONE frame's copy.
@@ -461,6 +468,11 @@ private:
 	};
 	static constexpr uint64_t DEFERRED_DESTROY_PRESENTS = 4;
 	LocalVector<DeferredMem> deferred_mem;
+	// Guards deferred_mem and deferred_slots. RenderingDevice creates resources on the
+	// calling thread, and a transfer worker that outgrows its staging buffer frees the
+	// old one there too, while the render thread drains these lists on present.
+	// Lock order: deferred_mutex, then gpu_alloc_mutex.
+	Mutex deferred_mutex;
 	uint64_t present_counter = 0;
 	void _defer_destroy(GpuAlloc &p_mem);
 	void _process_deferred_destroys(bool p_all);

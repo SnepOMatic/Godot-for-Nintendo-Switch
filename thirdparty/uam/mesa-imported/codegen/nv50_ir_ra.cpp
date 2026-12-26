@@ -22,6 +22,13 @@
 
 #include "codegen/nv50_ir.h"
 #include <stdlib.h>
+
+// [Switch fork] Register cap, from Ounce2NX's O2N_UAM_MAXREG (MIT): at most
+// this many GPRs are allocated (r0..r(n-1)); what does not fit is spilled to
+// local memory. Fewer registers let more warps share an SM. Set per compile by
+// the engine's uam wrapper (drivers/deko3d/deko3d_uam.cpp, DEKO3D_UAM_MAXREG);
+// 0 = no cap. Compiles are serialized, so a plain global is enough.
+int deko3d_uam_gpr_cap = 0;
 #include "codegen/nv50_ir_target.h"
 
 #include <algorithm>
@@ -125,6 +132,9 @@ RegisterSet::init(const Target *targ)
    for (unsigned int rf = 0; rf <= FILE_ADDRESS; ++rf) {
       DataFile f = static_cast<DataFile>(rf);
       last[rf] = targ->getFileSize(f) - 1;
+      if (f == FILE_GPR && deko3d_uam_gpr_cap >= 16 &&
+          deko3d_uam_gpr_cap - 1 < (int)last[rf])
+         last[rf] = deko3d_uam_gpr_cap - 1;
       unit[rf] = targ->getFileUnit(f);
       fill[rf] = -1;
       assert(last[rf] < MAX_REGISTER_FILE_SIZE);
@@ -1344,6 +1354,30 @@ GCRA::simplify()
                best = it;
                bestScore = score;
                bestMaxReg = it->maxReg;
+            }
+         }
+         if (isinf(bestScore)) {
+            // From Ounce2NX (MIT): the loop above takes a higher maxReg over a
+            // lower score, so it can end on a node that cannot be spilled while
+            // others can, and the attempt failed with nothing spilled (each
+            // retry the same). Only then, choose among the nodes that can be
+            // spilled, by the same rule.
+            RIG_Node *alt = NULL;
+            unsigned altMaxReg = 0;
+            float altScore = 0.0f;
+            for (RIG_Node *it = hi.next; it != &hi; it = it->next) {
+               float score = it->weight / (float)it->degree;
+               if (isinf(score))
+                  continue;
+               if (!alt || score < altScore || it->maxReg > altMaxReg) {
+                  alt = it;
+                  altScore = score;
+                  altMaxReg = it->maxReg;
+               }
+            }
+            if (alt) {
+               best = alt;
+               bestScore = altScore;
             }
          }
          if (isinf(bestScore)) {

@@ -295,6 +295,7 @@ static String validate_extension_api_file;
 #endif
 #ifdef DEKO3D_SHADER_BAKER
 #include "drivers/deko3d/deko3d_shader_bake.h"
+#include <unistd.h> // _exit after a capture bake.
 #include "servers/rendering/renderer_rd/shader_rd.h"
 static String deko3d_bake_path;
 static String deko3d_capture_path;
@@ -3916,6 +3917,15 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 	register_server_singletons();
 
+#ifdef __SWITCH__
+	{
+		// --switch-steam-stub: a neutral "Steam" singleton (Steam not running),
+		// registered before the script languages so GDScript sees it as a global.
+		extern void switch_register_steam_stub();
+		switch_register_steam_stub();
+	}
+#endif
+
 	// This loads global classes, so it must happen before custom loaders and savers are registered
 	ScriptServer::init_languages();
 
@@ -4232,6 +4242,16 @@ int Main::start() {
 		minimum_time_msec = 0;
 	}
 
+#ifdef DEKO3D_SHADER_BAKER
+	// PC shader bake (--deko3d-bake): bake and exit, before any autoload or the
+	// main scene starts. (Outside TOOLS_ENABLED: the baker is a runtime build.)
+	if (!deko3d_bake_path.is_empty()) {
+		Error deko3d_bake_err = deko3d_bake_shaders(deko3d_bake_path);
+		OS::get_singleton()->set_exit_code(deko3d_bake_err == OK ? EXIT_SUCCESS : EXIT_FAILURE);
+		return EXIT_SUCCESS;
+	}
+#endif
+
 #ifdef TOOLS_ENABLED
 #ifdef MODULE_GDSCRIPT_ENABLED
 	if (!doc_tool_path.is_empty() && gdscript_docs_path.is_empty()) {
@@ -4332,14 +4352,6 @@ int Main::start() {
 
 		return EXIT_SUCCESS;
 	}
-
-#ifdef DEKO3D_SHADER_BAKER
-	if (!deko3d_bake_path.is_empty()) {
-		Error deko3d_bake_err = deko3d_bake_shaders(deko3d_bake_path);
-		OS::get_singleton()->set_exit_code(deko3d_bake_err == OK ? EXIT_SUCCESS : EXIT_FAILURE);
-		return EXIT_SUCCESS;
-	}
-#endif
 
 	// GDExtension API and interface.
 	{
@@ -5290,9 +5302,13 @@ void Main::cleanup(bool p_force) {
 		print_line("deko3d capture: game exited, baking captured shader versions...");
 		const Error cap_err = deko3d_bake_shaders(deko3d_capture_path);
 		ShaderRD::keep_versions_for_capture = false;
-		if (cap_err != OK) {
-			OS::get_singleton()->set_exit_code(EXIT_FAILURE);
-		}
+		// The bake is written. Leave now rather than through the usual cleanup:
+		// after a played game that can hang for good (game threads still waiting
+		// on the network, a driver's teardown), keeping its window up.
+		print_line(vformat("deko3d capture: done (%s).", cap_err == OK ? "ok" : "failed"));
+		fflush(stdout);
+		fflush(stderr);
+		::_exit(cap_err == OK ? EXIT_SUCCESS : EXIT_FAILURE);
 	}
 #endif
 

@@ -133,6 +133,12 @@ Vector<RendererViewport::Viewport *> RendererViewport::_sort_active_viewports() 
 	return result;
 }
 
+#ifdef __SWITCH__
+// Set by --switch-sharpen (platform/switch/godot_switch.cpp): keep FSR on at a
+// 3D scale of 100% so its sharpening (RCAS) pass still runs.
+bool godot_switch_sharpen = false;
+#endif
+
 void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 	if (p_viewport->render_buffers.is_valid()) {
 		if (p_viewport->size.width == 0 || p_viewport->size.height == 0) {
@@ -144,7 +150,11 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 			bool upscaler_available = p_viewport->fsr_enabled;
 			RSE::ViewportScaling3DType scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 
-			if ((!upscaler_available || (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_SPATIAL)) && scaling_3d_scale >= (1.0 - EPSILON) && scaling_3d_scale <= (1.0 + EPSILON)) {
+			bool keep_native_fsr = false;
+#ifdef __SWITCH__
+			keep_native_fsr = godot_switch_sharpen && scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR;
+#endif
+			if (!keep_native_fsr && (!upscaler_available || (scaling_type == RSE::VIEWPORT_SCALING_3D_TYPE_SPATIAL)) && scaling_3d_scale >= (1.0 - EPSILON) && scaling_3d_scale <= (1.0 + EPSILON)) {
 				// No 3D scaling for spatial modes? Ignore scaling mode, this just introduces overhead.
 				// - Mobile can't perform optimal path
 				// - FSR does an extra pass (or 2 extra passes if 2D-MSAA is enabled)
@@ -159,7 +169,13 @@ void RendererViewport::_configure_3d_render_buffers(Viewport *p_viewport) {
 				WARN_PRINT_ONCE("MetalFX and FSR upscaling are not supported in the Compatibility renderer. Falling back to bilinear scaling.");
 			}
 
-			if ((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
+#ifdef __SWITCH__
+			// Switch: FSR 1 is available under the Mobile renderer (see RendererSceneRenderRD).
+			const bool fsr1_on_mobile = true;
+#else
+			const bool fsr1_on_mobile = false;
+#endif
+			if (((scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR && !fsr1_on_mobile) || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR2 || scaling_3d_mode == RSE::VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL) && OS::get_singleton()->get_current_rendering_method() == "mobile") {
 				scaling_3d_mode = RSE::VIEWPORT_SCALING_3D_MODE_BILINEAR;
 				scaling_type = RSE::scaling_3d_mode_type(scaling_3d_mode);
 				WARN_PRINT_ONCE("MetalFX temporal and FSR upscaling are not supported in the Mobile renderer. Falling back to bilinear scaling.");
@@ -1023,8 +1039,14 @@ void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::Viewpor
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
 	const String rendering_method = OS::get_singleton()->get_current_rendering_method();
+#ifdef __SWITCH__
+	// Switch: FSR 1 runs under the Mobile renderer too (see RendererSceneRenderRD).
+	const bool fsr1_allowed = rendering_method == "forward_plus" || rendering_method == "mobile";
+#else
+	const bool fsr1_allowed = rendering_method == "forward_plus";
+#endif
 	if (rendering_method != "forward_plus") {
-		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR) {
+		if (p_mode == RSE::VIEWPORT_SCALING_3D_MODE_FSR && !fsr1_allowed) {
 			WARN_PRINT_ONCE_ED("FSR1 3D scaling is only available when using the Forward+ renderer.");
 			return;
 		}

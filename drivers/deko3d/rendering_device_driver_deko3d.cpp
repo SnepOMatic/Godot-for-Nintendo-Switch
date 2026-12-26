@@ -41,6 +41,7 @@
 #include "core/string/print_string.h"
 #include "core/templates/hash_set.h"
 #ifdef DEKO3D_RUNTIME_SHADER_COMPILE
+#include "deko3d_spec.h"
 #include "deko3d_uam.h"
 #endif
 
@@ -544,6 +545,7 @@ void RenderingDeviceDriverDeko3d::_gpu_release(GpuAlloc &p_alloc) {
 }
 
 void RenderingDeviceDriverDeko3d::_defer_destroy(GpuAlloc &p_mem) {
+	MutexLock lock(deferred_mutex);
 	DeferredMem d;
 	d.mem = p_mem;
 	d.present_index = present_counter;
@@ -571,6 +573,7 @@ void RenderingDeviceDriverDeko3d::_dbg_mem_account(int64_t p_delta, const char *
 }
 
 void RenderingDeviceDriverDeko3d::_process_deferred_destroys(bool p_all) {
+	MutexLock lock(deferred_mutex);
 	uint32_t w = 0;
 	for (uint32_t i = 0; i < deferred_mem.size(); i++) {
 		DeferredMem &d = deferred_mem[i];
@@ -628,6 +631,7 @@ bool RenderingDeviceDriverDeko3d::_live_report(const void *p_obj, const char *p_
 }
 
 void RenderingDeviceDriverDeko3d::_defer_slot_release(bool p_is_image, uint32_t p_slot) {
+	MutexLock lock(deferred_mutex);
 	DeferredSlot d;
 	d.slot = p_slot;
 	d.is_image = p_is_image;
@@ -2776,37 +2780,9 @@ RDD::ShaderID RenderingDeviceDriverDeko3d::shader_create_from_container(const Re
 			return ShaderID();
 		}
 
-		// Strip the baker's specializable-GLSL trailer (outermost, see SPEC_GLSL_MAGIC):
-		// [GLSL bytes, padded to 4][u32 length][MAGIC].
-		int64_t dksh_size = dksh.size();
+		// Strip the baker's specializable-GLSL trailer (outermost, see deko3d_spec.h).
 		CharString spec_glsl;
-		if (dksh_size >= 8 && *(const uint32_t *)(dksh.ptr() + dksh_size - 4) == SPEC_GLSL_MAGIC) {
-			const uint32_t len = *(const uint32_t *)(dksh.ptr() + dksh_size - 8);
-			const int64_t padded = ((int64_t)len + 3) & ~int64_t(3);
-			if (padded + 8 <= dksh_size) {
-				const char *src = (const char *)(dksh.ptr() + dksh_size - 8 - padded);
-				spec_glsl = String::utf8(src, (int)len).utf8();
-				dksh_size -= padded + 8;
-				// constant_id -> GLSL type, from `const <type> <name> = SPIRV_CROSS_CONSTANT_ID_<N>;`.
-				const char *p = spec_glsl.get_data();
-				while ((p = strstr(p, "= SPIRV_CROSS_CONSTANT_ID_")) != nullptr) {
-					const char *line = p;
-					while (line > spec_glsl.get_data() && line[-1] != '\n') {
-						line--;
-					}
-					const uint32_t id = (uint32_t)atoi(p + strlen("= SPIRV_CROSS_CONSTANT_ID_"));
-					if (strncmp(line, "const ", 6) == 0) {
-						const char *t = line + 6;
-						const char *te = strchr(t, ' ');
-						if (te && te < p) {
-							si->spec_types[id] = String::utf8(t, te - t);
-						}
-					}
-					p += 26;
-				}
-				si->spec_glsl_hash = hash_murmur3_buffer(spec_glsl.get_data(), len, si->spec_glsl_hash ? (uint32_t)si->spec_glsl_hash : HASH_MURMUR3_SEED) | ((uint64_t)len << 32);
-			}
-		}
+		int64_t dksh_size = deko3d_spec_take_glsl(dksh.ptr(), dksh.size(), si->spec_types, si->spec_glsl_hash, spec_glsl);
 
 		// Strip the baker's sampled-texture table trailer (see TEX_TABLE_MAGIC).
 		LocalVector<TexEntry> tex_table;
@@ -4273,51 +4249,7 @@ static DkBlendOp _deko3d_blend_op(RenderingDeviceCommons::BlendOperation p_op) {
 // each compiles once. Godot creates specialized pipelines on worker threads while
 // it draws with the general (ubershader) ones, so the compile time doesn't stall.
 // DEKO3D_SPECIALIZE=0 disables it (the UBO path is then used throughout).
-#ifdef DEKO3D_RUNTIME_SHADER_COMPILE
-static String _deko3d_spec_env_tag() {
-	// Compiler switches that change the output must change the cache key too.
-	static const char *vars[] = { "DEKO3D_UAM_OPT", "DEKO3D_UAM_SKIP", "DEKO3D_UAM_NO_TEXS", "DEKO3D_UAM_NO_REUSE", "DEKO3D_UAM_SAFE_SCHED",
-		"DEKO3D_UAM_MIN6", "DEKO3D_UAM_MIN_N", "DEKO3D_UAM_DIAG_STAGE", "DEKO3D_UAM_FRAG_MIN2", "DEKO3D_UAM_NO_WAR", "DEKO3D_UAM_OLD_SCHED_IDS", "DEKO3D_UAM_SSBO_BOUNDS",
-		"DEKO3D_UAM_SSBO_CLAMP", "DEKO3D_UAM_SCHED", "DEKO3D_UAM_NO_INDIRECT_TEMP", "DEKO3D_UAM_IF_THRESHOLD" };
-	String tag;
-	for (const char *v : vars) {
-		const char *e = getenv(v);
-		if (e && *e) {
-			tag += String(v) + "=" + e + ";";
-		}
-	}
-	return tag;
-}
-
-// The constant's value as a GLSL literal of its declared type. Exactly the UBO
-// path's semantics (see the baker's _spec_constants_to_ubo / _alloc_spec_block):
-// the raw 32-bit word (bools 0/1), converted by the GLSL type -- bool: != 0,
-// uint: as is, int: int(), float: uintBitsToFloat().
-static String _deko3d_spec_value(const String &p_glsl_type, const RenderingDeviceCommons::PipelineSpecializationConstant &p_c) {
-	const uint32_t raw = (p_c.type == RenderingDeviceCommons::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_BOOL) ? (p_c.bool_value ? 1u : 0u) : p_c.int_value;
-	if (p_glsl_type == "bool") {
-		return raw != 0 ? "true" : "false";
-	} else if (p_glsl_type == "uint") {
-		return vformat("%du", (int64_t)raw);
-	} else if (p_glsl_type == "int") {
-		return itos((int32_t)raw);
-	} else if (p_glsl_type == "float") {
-		float f;
-		memcpy(&f, &raw, sizeof f);
-		if (!Math::is_finite(f)) {
-			return String(); // Leave the default rather than emit inf/nan literals.
-		}
-		char buf[64];
-		snprintf(buf, sizeof buf, "%.9g", (double)f);
-		String s = buf;
-		if (!s.contains(".") && !s.contains("e")) {
-			s += ".0";
-		}
-		return s;
-	}
-	return String();
-}
-#endif
+// (Key, defines, source and cache file: deko3d_spec.h, shared with the PC baker.)
 
 void RenderingDeviceDriverDeko3d::_specialize_pipeline(PipelineInfo *p_pipeline, VectorView<PipelineSpecializationConstant> p_constants) {
 #ifdef DEKO3D_RUNTIME_SHADER_COMPILE
@@ -4339,26 +4271,7 @@ void RenderingDeviceDriverDeko3d::_specialize_pipeline(PipelineInfo *p_pipeline,
 	}
 
 	// The #define block for this pipeline's values (sorted: equal values, equal key).
-	LocalVector<uint32_t> order;
-	for (uint32_t k = 0; k < p_constants.size(); k++) {
-		uint32_t at = order.size();
-		while (at > 0 && p_constants[order[at - 1]].constant_id > p_constants[k].constant_id) {
-			at--;
-		}
-		order.insert(at, k);
-	}
-	String defines;
-	for (uint32_t k : order) {
-		const PipelineSpecializationConstant &c = p_constants[k];
-		const String *type = si->spec_types.getptr(c.constant_id);
-		if (!type) {
-			continue; // Not used by any stage.
-		}
-		const String v = _deko3d_spec_value(*type, c);
-		if (!v.is_empty()) {
-			defines += vformat("#define SPIRV_CROSS_CONSTANT_ID_%d %s\n", (int)c.constant_id, v);
-		}
-	}
+	const String defines = deko3d_spec_defines(si->spec_types, p_constants);
 
 	// Debug aid: DEKO3D_BAKE_DUMP=<dir> also writes each specialized stage's final
 	// GLSL (what uam compiles), e.g. to reproduce compiles off-device.
@@ -4373,9 +4286,7 @@ void RenderingDeviceDriverDeko3d::_specialize_pipeline(PipelineInfo *p_pipeline,
 				if (si->spec_glsl[s].length() == 0) {
 					continue;
 				}
-				String src = String::utf8(si->spec_glsl[s].get_data());
-				const int nl = src.find("\n");
-				src = nl >= 0 ? src.substr(0, nl + 1) + defines + src.substr(nl + 1) : defines + src;
+				const String src = deko3d_spec_source(si->spec_glsl[s], defines);
 				const char *ext = si->stage_kinds[s] == SHADER_STAGE_VERTEX ? "vert" : (si->stage_kinds[s] == SHADER_STAGE_FRAGMENT ? "frag" : "comp");
 				Ref<FileAccess> f = FileAccess::open(dump_dir.path_join(vformat("spec_%s_%s.%s", si->name.replace(":", "_v"), tag, ext)), FileAccess::WRITE);
 				if (f.is_valid()) {
@@ -4397,8 +4308,8 @@ void RenderingDeviceDriverDeko3d::_specialize_pipeline(PipelineInfo *p_pipeline,
 	si->spec_variants[defines] = var;
 
 	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
-	const String key = (si->name + "|" + itos((int64_t)si->spec_glsl_hash) + "|" + defines + "|" + _deko3d_spec_env_tag() + "|spec4").md5_text(); // spec2: SSBO bounds checks; spec3: scheduler etc. by default; spec4: dead uint loops removed.
-	const String cache_dir = "sdmc:/switch/godot4/spec";
+	const String key = deko3d_spec_key(si->name, si->spec_glsl_hash, defines);
+	const String cache_dir = DEKO3D_SPEC_CACHE_DIR;
 	const String cache_path = cache_dir.path_join(key + ".dkspec");
 
 	// Cache file: [u32 stage_count] then per stage [u32 size][DKSH bytes] (size 0 =
@@ -4430,9 +4341,7 @@ void RenderingDeviceDriverDeko3d::_specialize_pipeline(PipelineInfo *p_pipeline,
 			const CharString &g = si->spec_glsl[s];
 			if (g.length() > 0) {
 				// The defines go right after the #version line.
-				String src = String::utf8(g.get_data());
-				const int nl = src.find("\n");
-				src = nl >= 0 ? src.substr(0, nl + 1) + defines + src.substr(nl + 1) : defines + src;
+				const String src = deko3d_spec_source(g, defines);
 				Deko3dUamStage stage;
 				switch (si->stage_kinds[s]) {
 					case SHADER_STAGE_VERTEX:
@@ -4461,17 +4370,7 @@ void RenderingDeviceDriverDeko3d::_specialize_pipeline(PipelineInfo *p_pipeline,
 			}
 			blobs.push_back(b);
 		}
-		DirAccess::make_dir_recursive_absolute(cache_dir);
-		Ref<FileAccess> f = FileAccess::open(cache_path + ".part", FileAccess::WRITE);
-		if (f.is_valid()) {
-			f->store_32(blobs.size());
-			for (const Vector<uint8_t> &b : blobs) {
-				f->store_32(b.size());
-				f->store_buffer(b.ptr(), b.size());
-			}
-			f.unref();
-			DirAccess::rename_absolute(cache_path + ".part", cache_path);
-		}
+		deko3d_spec_store(cache_path, blobs);
 	}
 
 	for (uint32_t s = 0; s < si->stages.size(); s++) {
@@ -4745,20 +4644,71 @@ void RenderingDeviceDriverDeko3d::command_trace_rays(CommandBufferID p_cmd_buffe
 /**** QUERIES ****/
 /*****************/
 
+// GPU timestamps (RenderingDevice's capture_timestamp, the profiler, viewport
+// render-time measurement, and the dynamic resolution controller). Each query
+// is a 16-byte deko3d counter report: DkCounter_Timestamp is written by the
+// crop unit at the end of the 3D pipeline when the work recorded before it is
+// done, as {value, timestamp}. The GPU timer ticks at 614.4 MHz:
+// ns = ticks * 625 / 384 (the same as the DEKO3D_PROFILE pass timing, and as
+// Ounce2NX's pass timing, which this follows).
+
 RDD::QueryPoolID RenderingDeviceDriverDeko3d::timestamp_query_pool_create(uint32_t p_query_count) {
-	DEKO3D_TODO();
-	return QueryPoolID();
+	ERR_FAIL_COND_V(p_query_count == 0, QueryPoolID());
+	TimestampPoolInfo *tp = memnew(TimestampPoolInfo);
+	tp->count = p_query_count;
+	tp->mem = _gpu_alloc(GPU_ALLOC_BUFFER, (uint64_t)p_query_count * 16, 16);
+	if (!tp->mem || !tp->mem.getCpuAddr()) {
+		_gpu_release(tp->mem);
+		memdelete(tp);
+		ERR_FAIL_V_MSG(QueryPoolID(), "deko3d: couldn't allocate a timestamp query pool.");
+	}
+	memset(tp->mem.getCpuAddr(), 0, (size_t)p_query_count * 16);
+	return QueryPoolID(tp);
 }
 
-void RenderingDeviceDriverDeko3d::timestamp_query_pool_free(QueryPoolID p_pool_id) {}
-void RenderingDeviceDriverDeko3d::timestamp_query_pool_get_results(QueryPoolID p_pool_id, uint32_t p_query_count, uint64_t *r_results) {}
+void RenderingDeviceDriverDeko3d::timestamp_query_pool_free(QueryPoolID p_pool_id) {
+	TimestampPoolInfo *tp = (TimestampPoolInfo *)p_pool_id.id;
+	if (!tp) {
+		return;
+	}
+	_defer_destroy(tp->mem); // The GPU may still write reports of frames in flight.
+	memdelete(tp);
+}
+
+void RenderingDeviceDriverDeko3d::timestamp_query_pool_get_results(QueryPoolID p_pool_id, uint32_t p_query_count, uint64_t *r_results) {
+	TimestampPoolInfo *tp = (TimestampPoolInfo *)p_pool_id.id;
+	ERR_FAIL_NULL(tp);
+	ERR_FAIL_NULL(r_results);
+	const volatile uint64_t *rep = (const volatile uint64_t *)tp->mem.getCpuAddr();
+	const uint32_t n = MIN(p_query_count, tp->count);
+	for (uint32_t i = 0; i < n; i++) {
+		r_results[i] = rep[i * 2 + 1]; // The report's timestamp word.
+	}
+	for (uint32_t i = n; i < p_query_count; i++) {
+		r_results[i] = 0;
+	}
+}
 
 uint64_t RenderingDeviceDriverDeko3d::timestamp_query_result_to_time(uint64_t p_result) {
-	return p_result;
+	// 614.4 MHz ticks to nanoseconds, without overflowing for long uptimes.
+	return (p_result / 384) * 625 + (p_result % 384) * 625 / 384;
 }
 
-void RenderingDeviceDriverDeko3d::command_timestamp_query_pool_reset(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_query_count) {}
-void RenderingDeviceDriverDeko3d::command_timestamp_write(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_index) {}
+void RenderingDeviceDriverDeko3d::command_timestamp_query_pool_reset(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_query_count) {
+	// Nothing to do: RenderingDevice reads a pool only after the frame that wrote
+	// it has completed (its fence), so every slot it reads has been rewritten by
+	// then. Clearing on the CPU here would race reports of earlier frames.
+}
+
+void RenderingDeviceDriverDeko3d::command_timestamp_write(CommandBufferID p_cmd_buffer, QueryPoolID p_pool_id, uint32_t p_index) {
+	CommandBufferInfo *cbi = (CommandBufferInfo *)p_cmd_buffer.id;
+	TimestampPoolInfo *tp = (TimestampPoolInfo *)p_pool_id.id;
+	ERR_FAIL_NULL(cbi);
+	ERR_FAIL_NULL(cbi->pool);
+	ERR_FAIL_NULL(tp);
+	ERR_FAIL_UNSIGNED_INDEX(p_index, tp->count);
+	dkCmdBufReportCounter(cbi->pool->cmdbuf, DkCounter_Timestamp, tp->mem.getGpuAddr() + (uint64_t)p_index * 16);
+}
 
 /****************/
 /**** LABELS ****/

@@ -16,6 +16,7 @@
 
 static pthread_mutex_t s_uam_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+
 // Diagnosis (--switch-env=DEKO3D_UAM_OPT=<0..3>): nv50_ir optimisation level for
 // on-device compiles (uam's default is 3). Lower levels skip optimisation passes,
 // to tell a codegen bug from anything else. Its own shader cache (see
@@ -34,6 +35,52 @@ static int _uam_opt_level() {
 	}
 	return s_level < 0 ? 3 : s_level;
 }
+
+// thirdparty/uam nv50_ir_ra.cpp: GPR cap for the register allocator (0 = none).
+extern int deko3d_uam_gpr_cap;
+
+// Experiment (--switch-env=DEKO3D_UAM_MAXREG=<16..255>), after Ounce2NX's
+// per-shader register caps: a shader that needs more registers than this is
+// compiled again with at most that many (the rest spilled to local memory), so
+// more warps of it fit on an SM (65536 registers per SM). The capped module is
+// used only when it compiles; nothing changes for shaders under the cap. Its
+// own shader caches (renderer_compositor_rd.cpp, the specialization key).
+static int _uam_gpr_cap() {
+	static int s_cap = -1;
+	if (s_cap < 0) {
+		const char *v = getenv("DEKO3D_UAM_MAXREG");
+		s_cap = (v && *v) ? atoi(v) : 0;
+		if (s_cap < 16 || s_cap > 255) {
+			s_cap = 0;
+		}
+		if (s_cap) {
+			printf("deko3d: DEKO3D_UAM_MAXREG=%d: shaders over %d registers are compiled again capped.\n", s_cap, s_cap);
+		}
+	}
+	return s_cap;
+}
+
+// One compile into r_res (stderr already captured by the caller).
+static void _uam_compile_once(Deko3dUamStage p_stage, const char *p_glsl, Deko3dUamResult &r_res) {
+	DekoCompiler compiler{ (pipeline_stage)p_stage, _uam_opt_level() };
+	if (compiler.CompileGlsl(p_glsl)) {
+		char *out_buf = nullptr;
+		size_t out_size = 0;
+		FILE *out = open_memstream(&out_buf, &out_size);
+		if (out) {
+			compiler.OutputDkshStream(out);
+			fclose(out);
+			r_res.num_gprs = compiler.GetNumGprs();
+			r_res.scratch_per_warp = compiler.GetScratchSize();
+			r_res.code_size = compiler.GetCodeSize();
+			r_res.dksh = (uint8_t *)out_buf;
+			r_res.dksh_size = out_size;
+			r_res.ok = out_size > 0;
+		} else {
+			fprintf(stderr, "deko3d_uam: open_memstream failed\n");
+		}
+	}
+} // Compiler destructor releases the GLSL front-end state.
 
 #ifdef __SWITCH__
 // libnx, declared here instead of including <switch.h> (its names would clash
@@ -101,26 +148,29 @@ Deko3dUamResult deko3d_uam_compile(Deko3dUamStage p_stage, const char *p_glsl) {
 		stderr = log_stream;
 	}
 
-	{
-		DekoCompiler compiler{ (pipeline_stage)p_stage, _uam_opt_level() };
-		if (compiler.CompileGlsl(p_glsl)) {
-			char *out_buf = nullptr;
-			size_t out_size = 0;
-			FILE *out = open_memstream(&out_buf, &out_size);
-			if (out) {
-				compiler.OutputDkshStream(out);
-				fclose(out);
-				res.num_gprs = compiler.GetNumGprs();
-				res.scratch_per_warp = compiler.GetScratchSize();
-				res.code_size = compiler.GetCodeSize();
-				res.dksh = (uint8_t *)out_buf;
-				res.dksh_size = out_size;
-				res.ok = out_size > 0;
-			} else {
-				fprintf(stderr, "deko3d_uam: open_memstream failed\n");
-			}
+	deko3d_uam_gpr_cap = 0;
+	_uam_compile_once(p_stage, p_glsl, res);
+
+	const int cap = _uam_gpr_cap();
+	if (cap && res.ok && res.num_gprs > (uint32_t)cap) {
+		Deko3dUamResult capped;
+		deko3d_uam_gpr_cap = cap;
+		_uam_compile_once(p_stage, p_glsl, capped);
+		deko3d_uam_gpr_cap = 0;
+		if (capped.ok) {
+			printf("deko3d uam: capped stage %d: %u -> %u registers, scratch/warp %u -> %u, code %u -> %u bytes\n",
+					(int)p_stage, res.num_gprs, capped.num_gprs, res.scratch_per_warp, capped.scratch_per_warp, res.code_size, capped.code_size);
+			free(res.dksh);
+			res.dksh = capped.dksh;
+			res.dksh_size = capped.dksh_size;
+			res.num_gprs = capped.num_gprs;
+			res.scratch_per_warp = capped.scratch_per_warp;
+			res.code_size = capped.code_size;
+		} else {
+			printf("deko3d uam: capped stage %d did not compile at %d registers; kept %u.\n", (int)p_stage, cap, res.num_gprs);
+			free(capped.dksh);
 		}
-	} // Compiler destructor releases the GLSL front-end state before stderr is restored.
+	}
 
 	if (log_stream) {
 		stderr = saved_stderr;

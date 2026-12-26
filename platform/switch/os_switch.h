@@ -39,6 +39,15 @@ public:
 	// also held on the root viewport every frame. -1 = not forced.
 	int forced_msaa_3d = -1;
 	int forced_screen_space_aa = -1;
+	// --switch-dynamic-res=<fps>[,<floor>]: move the 3D render scale between the
+	// ceiling (forced_render_scale, else 1) and the floor to hold <fps>, from the
+	// root viewport's GPU time (switch_dynres.h). 0 = off.
+	float dynres_fps = 0.0f;
+	float dynres_floor = 0.5f;
+	// --switch-upscale=bilinear|fsr: the root viewport's 3D upscaler, held every
+	// frame. -1 = the game's own.
+	int forced_scaling_3d_mode = -1;
+	float sharpen = 0.0f; // --switch-sharpen: 0 off, 0..1 RCAS strength (implies FSR).
 	virtual String get_distribution_name() const override;
 	virtual String get_version() const override;
 

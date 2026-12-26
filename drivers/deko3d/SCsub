@@ -3,14 +3,17 @@ from misc.utility.scons_hints import *
 
 Import("env")
 
+import os
+import re
+
 # This driver builds in two distinct modes:
 #
 #  * Device mode (`deko3d=yes`, Switch only): the full RenderingDeviceDriver over
 #    deko3d. Compiles everything EXCEPT the host-only shader baker. Needs the
 #    devkitPro deko3d headers (deko3d.hpp), on the include path via detect.py.
 #
-#  * Host baker mode (`deko3d_shader_baker=yes`, editor/tools build): ONLY the
-#    shader container + its SPIR-V->GLSL->uam baker, plus SPIRV-Cross. Does NOT
+#  * Host baker mode (`deko3d_shader_baker=yes`, a PC build): ONLY the shader
+#    container + its SPIR-V->GLSL->uam baker, plus SPIRV-Cross and our uam. Does NOT
 #    compile the device/context drivers (they include deko3d.hpp, which isn't
 #    available off-device).
 #
@@ -18,38 +21,15 @@ Import("env")
 
 env_deko3d = env.Clone()
 
-driver_obj = []
+def build_uam(device):
+    """uam (thirdparty/uam, our fork, shared with godot3-switch) as one library with
+    deko3d_uam.cpp's two entry points. The Switch build uses it for shader variants
+    missing from a game's .dksh pack; the PC baker (deko3d_shader_baker=yes) for
+    everything it bakes, so both produce the same code.
 
-if env.get("deko3d"):
-    # Device build: all sources, plus the runtime shader compiler used when a game's
-    # .dksh pack lacks a shader variant (or there is no pack): glslang (module) ->
-    # SPIR-V -> SPIRV-Cross -> GLSL -> uam -> DKSH, entirely on the Switch. The baker
-    # code is shared with the host tool (DEKO3D_RUNTIME_SHADER_COMPILE); only the uam
-    # step differs (in-process library instead of the uam executable).
-    import os
-    import re
-
-    env_deko3d.Append(CPPDEFINES=["DEKO3D_RUNTIME_SHADER_COMPILE"])
-    if env.get("deko3d_debug"):
-        # GPU address registry in release builds too (fault reports name the allocation).
-        env_deko3d.Append(CPPDEFINES=["DEKO3D_TRACK_ALLOCS"])
-
-    # SPIRV-Cross (GLSL target), same set as the host baker below.
-    sc_dir = "#thirdparty/spirv-cross/"
-    sc_sources = ["spirv_cfg.cpp", "spirv_cross.cpp", "spirv_cross_parsed_ir.cpp", "spirv_glsl.cpp", "spirv_parser.cpp"]
-    env_deko3d.Prepend(CPPPATH=[sc_dir, sc_dir + "include", "#thirdparty/spirv-headers/include/spirv/unified1"])
-    if "-fno-exceptions" in env_deko3d["CXXFLAGS"]:
-        env_deko3d["CXXFLAGS"].remove("-fno-exceptions")
-    env_deko3d.Append(CXXFLAGS=["-fexceptions"])  # SPIRV-Cross reports errors by throwing.
-    env_sc = env_deko3d.Clone()
-    env_sc.disable_warnings()
-    sc_obj = []
-    env_sc.add_source_files(sc_obj, [sc_dir + f for f in sc_sources])
-    env.drivers_sources += sc_obj
-
-    # uam (thirdparty/uam, shared with godot3-switch): built as one localized
-    # relocatable object so its Mesa GLSL compiler can't clash with the copy inside
-    # switch-mesa's libEGL.a (see the identical block in godot3-switch).
+    Built as one localized relocatable object so its Mesa GLSL compiler can't
+    clash with the copy inside switch-mesa's libEGL.a (see the identical block in
+    godot3-switch)."""
     uam_dir = "#thirdparty/uam"
     uam_abs = Dir(uam_dir).abspath
     if not os.path.isfile(os.path.join(uam_abs, "generated", "glsl", "glsl_parser.cpp")):
@@ -101,9 +81,14 @@ if env.get("deko3d"):
     uam_objs = []
     env_uam.add_source_files(uam_objs, uam_sources)
     env_uam.add_source_files(uam_objs, ["deko3d_uam.cpp"])
-    tool_prefix = env["CC"][: -len("gcc")] if env["CC"].endswith("gcc") else "aarch64-none-elf-"
+    if device:
+        tool_prefix = env["CC"][: -len("gcc")] if env["CC"].endswith("gcc") else "aarch64-none-elf-"
+    else:
+        tool_prefix = ""  # Host binutils.
     uam_combined = env_uam.Command(
-        "deko3d_uam_combined.o",
+        # Per-build suffix (".switch.template_release.arm64.o", ".linuxbsd...x86_64.o"),
+        # so the Switch and PC builds don't overwrite each other's object.
+        "deko3d_uam_combined" + env["OBJSUFFIX"],
         uam_objs,
         [
             tool_prefix + "ld -r -o $TARGET $SOURCES",
@@ -113,6 +98,35 @@ if env.get("deko3d"):
         ],
     )
     env.Append(LIBS=[env_uam.add_library("deko3d_uam", uam_combined)])
+
+
+driver_obj = []
+
+if env.get("deko3d"):
+    # Device build: all sources, plus the runtime shader compiler used when a game's
+    # .dksh pack lacks a shader variant (or there is no pack): glslang (module) ->
+    # SPIR-V -> SPIRV-Cross -> GLSL -> uam -> DKSH, entirely on the Switch. The baker
+    # code and uam are shared with the host tool (DEKO3D_RUNTIME_SHADER_COMPILE adds
+    # the on-device extras: timing, the compile badge, slow-shader dumps).
+    env_deko3d.Append(CPPDEFINES=["DEKO3D_RUNTIME_SHADER_COMPILE"])
+    if env.get("deko3d_debug"):
+        # GPU address registry in release builds too (fault reports name the allocation).
+        env_deko3d.Append(CPPDEFINES=["DEKO3D_TRACK_ALLOCS"])
+
+    # SPIRV-Cross (GLSL target), same set as the host baker below.
+    sc_dir = "#thirdparty/spirv-cross/"
+    sc_sources = ["spirv_cfg.cpp", "spirv_cross.cpp", "spirv_cross_parsed_ir.cpp", "spirv_glsl.cpp", "spirv_parser.cpp"]
+    env_deko3d.Prepend(CPPPATH=[sc_dir, sc_dir + "include", "#thirdparty/spirv-headers/include/spirv/unified1"])
+    if "-fno-exceptions" in env_deko3d["CXXFLAGS"]:
+        env_deko3d["CXXFLAGS"].remove("-fno-exceptions")
+    env_deko3d.Append(CXXFLAGS=["-fexceptions"])  # SPIRV-Cross reports errors by throwing.
+    env_sc = env_deko3d.Clone()
+    env_sc.disable_warnings()
+    sc_obj = []
+    env_sc.add_source_files(sc_obj, [sc_dir + f for f in sc_sources])
+    env.drivers_sources += sc_obj
+
+    build_uam(device=True)
 
     env_deko3d.add_source_files(driver_obj, [f for f in Glob("*.cpp", strings=True) if f != "deko3d_uam.cpp"])
 elif env.get("deko3d_shader_baker"):
@@ -147,6 +161,10 @@ elif env.get("deko3d_shader_baker"):
     thirdparty_obj = []
     env_thirdparty.add_source_files(thirdparty_obj, [thirdparty_dir + f for f in spirv_cross_sources])
     env.drivers_sources += thirdparty_obj
+
+    # Our uam fork, in process (not devkitPro's stock uam executable).
+    env_deko3d.Append(CPPDEFINES=["DEKO3D_UAM_LINKED"])
+    build_uam(device=False)
 
     env_deko3d.add_source_files(driver_obj, baker_sources)
     env.Depends(driver_obj, thirdparty_obj)

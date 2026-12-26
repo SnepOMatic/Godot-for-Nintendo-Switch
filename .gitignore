@@ -398,3 +398,7 @@ $RECYCLE.BIN/
 *.generated.props
 *.nro
 *.pck
+
+# Switch fork: Voxel Tools is fetched and patched by misc/switch/ci_build.sh.
+/modules/voxel/
+/build_log.txt

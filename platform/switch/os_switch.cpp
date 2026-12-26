@@ -25,6 +25,9 @@
 
 #include "display_server_switch.h"
 #include "switch_dotnet.h"
+#include "switch_dynres.h"
+
+#include "servers/rendering/rendering_server.h"
 
 extern "C" struct in_addr __nxlink_host;
 
@@ -362,12 +365,49 @@ void OS_Switch::run() {
 					(int64_t)(heap_total >> 20), (int64_t)(Memory::get_mem_usage() >> 20)));
 		}
 
-		if (forced_render_scale > 0.0f || forced_msaa_3d >= 0 || forced_screen_space_aa >= 0) {
+		if (forced_render_scale > 0.0f || forced_msaa_3d >= 0 || forced_screen_space_aa >= 0 ||
+				dynres_fps > 0.0f || forced_scaling_3d_mode >= 0 || sharpen > 0.0f) {
 			SceneTree *tree = SceneTree::get_singleton();
 			Window *root = tree ? tree->get_root() : nullptr;
 			if (root) {
-				if (forced_render_scale > 0.0f && root->get_scaling_3d_scale() != forced_render_scale) {
-					root->set_scaling_3d_scale(forced_render_scale);
+				float scale = forced_render_scale;
+				if (dynres_fps > 0.0f) {
+					// Dynamic resolution (switch_dynres.h): the root viewport's GPU
+					// time, read back from deko3d timestamps a couple of frames late.
+					static SwitchDynRes dynres;
+					static bool dynres_ready = false;
+					const RID vp = root->get_viewport_rid();
+					if (!dynres_ready) {
+						dynres_ready = true;
+						switch_dynres_init(&dynres, forced_render_scale > 0.0f ? forced_render_scale : 1.0f, dynres_floor);
+						RenderingServer::get_singleton()->viewport_set_measure_render_time(vp, true);
+						print_line(vformat("Switch: dynamic resolution: 3D scale %d%%..%d%% to hold %d fps (--switch-dynamic-res).",
+								(int)(dynres.min_scale * 100.0f + 0.5f), (int)(dynres.max_scale * 100.0f + 0.5f), (int)dynres_fps));
+					}
+					const double gpu_ms = RenderingServer::get_singleton()->viewport_get_measured_render_time_gpu(vp);
+					if (switch_dynres_note(&dynres, gpu_ms, 1000.0 / dynres_fps)) {
+						const uint32_t n = dynres.downs + dynres.ups;
+						if (n <= 16 || (n & (n - 1)) == 0) {
+							print_line(vformat("Switch: dynamic resolution: 3D scale %d%% (GPU %.1f ms of %.1f; %d down, %d up so far).",
+									(int)(dynres.scale * 100.0f + 0.5f), gpu_ms, 1000.0 / dynres_fps, dynres.downs, dynres.ups));
+						}
+					}
+					scale = dynres.scale;
+				}
+				if (scale > 0.0f && root->get_scaling_3d_scale() != scale) {
+					root->set_scaling_3d_scale(scale);
+				}
+				// --switch-sharpen runs through FSR 1 (its RCAS pass), so it picks FSR.
+				const int mode = sharpen > 0.0f ? (int)Viewport::SCALING_3D_MODE_FSR : forced_scaling_3d_mode;
+				if (mode >= 0 && (int)root->get_scaling_3d_mode() != mode) {
+					root->set_scaling_3d_mode((Viewport::Scaling3DMode)mode);
+				}
+				if (sharpen > 0.0f) {
+					// RCAS takes its strength in stops (0 = sharpest); map 1..0 to 0..2.
+					const float stops = 2.0f * (1.0f - sharpen);
+					if (root->get_fsr_sharpness() != stops) {
+						root->set_fsr_sharpness(stops);
+					}
 				}
 				if (forced_msaa_3d >= 0 && (int)root->get_msaa_3d() != forced_msaa_3d) {
 					root->set_msaa_3d((Viewport::MSAA)forced_msaa_3d);

@@ -704,6 +704,19 @@ Error ProjectSettings::_setup(const String &p_path, const String &p_main_pack, b
 				WARN_PRINT("Switch: failed to mount deko3d shader cache overlay: " + deko3d_cache);
 			}
 		}
+		// Patch packs (--switch-patch-pack, or <game>.pck.patch next to the game,
+		// found by the engine-picker): Godot patch .pck files mounted over the main
+		// pack in order, their files replacing the game's, as a patch pack loaded
+		// with ProjectSettings.load_resource_pack() would. The game file itself is
+		// never changed.
+		const String patches = OS::get_singleton()->get_environment("GODOT_SWITCH_PATCH_PACKS");
+		for (const String &patch : patches.split("\n", false)) {
+			if (_load_resource_pack(patch, true, 0, false)) {
+				print_line("Switch: mounted patch pack: " + patch);
+			} else {
+				WARN_PRINT("Switch: failed to mount patch pack: " + patch);
+			}
+		}
 #endif
 
 		Error err = _load_settings_text_or_binary("res://project.godot", "res://project.binary");
@@ -1500,10 +1513,14 @@ void ProjectSettings::refresh_global_class_list() {
 	Array script_classes = get_global_class_list();
 	for (int i = 0; i < script_classes.size(); i++) {
 		Dictionary c = script_classes[i];
-		if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base") || !c.has("is_abstract") || !c.has("is_tool")) {
+		if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base")) {
 			continue;
 		}
-		ScriptServer::add_global_class(c["class"], c["base"], c["language"], c["path"], c["is_abstract"], c["is_tool"]);
+		// Exports from Godot 4.4 and older have no "is_abstract"/"is_tool" (added in
+		// 4.5): their classes were dropped, so every `class_name` type was unknown
+		// ("Could not find type ... in the current scope"). Default both to false,
+		// which is what those versions meant.
+		ScriptServer::add_global_class(c["class"], c["base"], c["language"], c["path"], c.get("is_abstract", false), c.get("is_tool", false));
 	}
 }
 

@@ -39,6 +39,8 @@
 #include "servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h"
 #include "servers/rendering/rendering_server_types.h"
 
+#include "drivers/deko3d/deko3d_cache_tag.h"
+
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
 	if (err != OK) {
@@ -345,7 +347,12 @@ RendererCompositorRD::RendererCompositorRD() {
 			// default; uam4 binaries were compiled without them (safe to delete).
 			// "uam6": zero-trip uint loops (disabled light loops) are deleted
 			// (loop_analysis.cpp fix); uam5 binaries kept them (safe to delete).
-			shader_cache_user_dir = "sdmc:/switch/godot4/uam6";
+			// "uam7": uam fixes from Ounce2NX (negative integer multiplies,
+			// NaN-exact inverted compares, CFG blocks reached last by a cross
+			// edge, spill reloads reordered past stores); uam6 binaries may be
+			// miscompiled (safe to delete).
+			// (The tag is DEKO3D_COMPILER_TAG, which also versions baked packs.)
+			shader_cache_user_dir = "sdmc:/switch/godot4/" DEKO3D_COMPILER_TAG;
 			{
 				// Diagnosis shaders (DEKO3D_BAKE_SHOW, see the deko3d baker) get their
 				// own cache, so they never mix with the real one.
@@ -360,6 +367,10 @@ RendererCompositorRD::RendererCompositorRD() {
 				}
 				if (!OS::get_singleton()->get_environment("DEKO3D_UAM_NO_REUSE").is_empty()) {
 					tag += tag.is_empty() ? "noreuse" : "_noreuse";
+				}
+				const String maxreg = OS::get_singleton()->get_environment("DEKO3D_UAM_MAXREG");
+				if (!maxreg.is_empty()) {
+					tag += (tag.is_empty() ? "maxreg" : "_maxreg") + maxreg.validate_filename();
 				}
 				const String safe_sched = OS::get_singleton()->get_environment("DEKO3D_UAM_SAFE_SCHED");
 				if (!safe_sched.is_empty()) {

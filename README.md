@@ -58,8 +58,17 @@ All are per game in the engine-picker's game settings, or as launch flags:
 - **Boost clocks** (`--switch-clocks=boost`): performance-mode CPU/GPU clocks.
 - **3D render scale** (`--switch-render-scale=0.5…1.0`): 3D drawn at a lower
   resolution and upscaled; 2D/UI stays sharp.
+- **Dynamic resolution** (`--switch-dynamic-res=30,0.5`): the 3D resolution drops
+  as far as the floor when the GPU can't hold the frame rate, and comes back when
+  it can (the control law is Ounce2NX's). Pair it with **FSR 1** upscaling
+  (`--switch-upscale=fsr`) for a sharper picture at lower scales.
+- **Sharpening** (`--switch-sharpen=0.5`, the picker's "Sharpening" row): AMD
+  FSR 1's RCAS contrast-adaptive sharpening, as in Ounce2NX's sharpen stage. It
+  runs with FSR upscaling, or alone at full resolution.
 - **Physics rate** (`--switch-physics=N`): ticks per second, at most 3 physics steps
-  per frame so slow games don't slow down further.
+  per frame so slow games don't slow down further. Don't go below the game's own
+  rate for fast physics objects: Jolt's continuous collision sweeps movement, not
+  rotation, so thin spinning bodies can tunnel through the ground.
 - **Quality overrides** (`--switch-quality=msaa:N,ssaa:N,…`,
   `--switch-setting=<project setting>=<value>`).
 
@@ -185,5 +194,9 @@ Godot builds!
   nouveau** for OpenGL on the console.
 * **The Khronos Group**, for glslang and SPIRV-Cross, used to turn Godot's
   shaders into deko3d ones.
+* **Ounce2NX** ([traumzip/Ounce2NX](https://github.com/traumzip/Ounce2NX), MIT),
+  for uam fixes (integer multiplies by negative constants, NaN-exact compares,
+  dropped blocks, spill ordering, scheduler barriers), the register cap and the
+  dynamic resolution control law.
 * **cpasjuste**, for help with development.
 * **fhidalgosola / utnad**, for their port and help with development.

@@ -296,18 +296,32 @@ private:
             continue;
          node->tag = 0;
 
+         // Fix from Ounce2NX (MIT): tag counts a block's forward edges seen so
+         // far, negated once a CROSS edge queued it. A block whose first edges
+         // were TREE or FORWARD and whose last one is CROSS was never queued
+         // (the CROSS case queued only at a count of 1), and its code was left
+         // out of the program: the last CROSS edge queues it now. Every other
+         // block is queued as before. A block already visited is left alone.
          for (Graph::EdgeIterator ei = node->outgoing(); !ei.end(); ei.next()) {
+            Graph::Node *to = ei.getNode();
+            if (to->getSequence() == sequence)
+               continue;
             switch (ei.getType()) {
             case Graph::Edge::TREE:
             case Graph::Edge::FORWARD:
-               if (++(ei.getNode()->tag) == ei.getNode()->incidentCountFwd())
-                  bb.push(ei.getNode());
+               to->tag += to->tag < 0 ? -1 : 1;
+               if ((to->tag < 0 ? -to->tag : to->tag) == to->incidentCountFwd())
+                  bb.push(to);
                break;
             case Graph::Edge::BACK:
                continue;
             case Graph::Edge::CROSS:
-               if (++(ei.getNode()->tag) == 1)
-                  cross.push(ei.getNode());
+               if (to->tag <= 0) {
+                  if (--to->tag == -1)
+                     cross.push(to);
+               } else if (++to->tag == to->incidentCountFwd()) {
+                  cross.push(to);
+               }
                break;
             default:
                assert(!"unknown edge kind in CFG");

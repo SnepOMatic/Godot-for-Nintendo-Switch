@@ -18,9 +18,20 @@ class JoypadSwitch {
 	u64 prev_held[JOYPADS_MAX] = {};
 	u64 pending_release[JOYPADS_MAX] = {}; // Taps: released on the next frame.
 	SwitchKeymap keymap; // Player 1 buttons -> keyboard keys (switch_keymap.h).
+	bool minus_pressed = false;
 
 public:
 	void process();
+
+	// While a text field is being edited, '-' opens the system keyboard
+	// (DisplayServerSwitch): it is kept from the game (as a joypad button and
+	// as its mapped key) and reported here instead, once per press.
+	bool text_input_active = false;
+	bool take_minus_press() {
+		const bool p = minus_pressed;
+		minus_pressed = false;
+		return p;
+	}
 
 	JoypadSwitch();
 	~JoypadSwitch() {}

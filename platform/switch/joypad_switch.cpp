@@ -72,8 +72,13 @@ void JoypadSwitch::process() {
 			continue;
 		}
 
+		const u64 eaten = text_input_active ? (u64)HidNpadButton_Minus : 0;
+		if (eaten && (padGetButtonsDown(&pads[index]) & HidNpadButton_Minus)) {
+			minus_pressed = true;
+		}
+
 		if (index == 0) {
-			keymap.process(input, &pads[0]);
+			keymap.process(input, &pads[0], eaten);
 			if (keymap.is_active() && !keymap.joypad_enabled()) {
 				continue; // Keyboard only for player 1 (keymap "joypad = no").
 			}
@@ -88,7 +93,7 @@ void JoypadSwitch::process() {
 		input->joy_axis(index, JoyAxis::RIGHT_Y, (float)-r_stick.y / 32767.0f);
 
 		u64 buttons_up = padGetButtonsUp(&pads[index]);
-		u64 buttons_down = padGetButtonsDown(&pads[index]);
+		u64 buttons_down = padGetButtonsDown(&pads[index]) & ~eaten; // Releases still pass.
 		const u64 held = padGetButtons(&pads[index]);
 
 		// Taps from the previous frame: release them now, so the game saw them
@@ -97,7 +102,7 @@ void JoypadSwitch::process() {
 		pending_release[index] = 0;
 
 		// Pressed and released again between two frames: not in held/down/up.
-		const u64 taps = history[index].seen_since_last(pad_ids[index]) & ~held & ~prev_held[index];
+		const u64 taps = history[index].seen_since_last(pad_ids[index]) & ~held & ~prev_held[index] & ~eaten;
 		prev_held[index] = held;
 
 		if (buttons_up != 0 || buttons_down != 0 || release_now != 0 || taps != 0) {

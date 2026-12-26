@@ -4297,7 +4297,12 @@ SchedDataCalculatorGM107::setDelay(Instruction *insn, int delay,
    if (delay <= GM107_MIN_ISSUE_DELAY && (wr & rd) != 7) {
       // Barriers take one additional clock cycle to become active on top of
       // the clock consumed by the instruction producing it.
-      if (!next) {
+      // Fix from Ounce2NX (MIT): the first instruction of another block waits
+      // on every barrier, but its sched is set only when that block is
+      // visited: this read it uninitialised, so a barrier set by a block's
+      // last instruction could get a stall of 1 and the wait pass before the
+      // barrier is active (seen at 381 block entries in 127 of 217 modules).
+      if (!next || next->bb != insn->bb) {
          delay = 0x2;
       } else {
          int wt = getWtDepBar(next);

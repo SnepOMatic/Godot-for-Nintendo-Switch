@@ -34,6 +34,9 @@
 
 #include "core/error/error_list.h"
 #include "core/string/ustring.h"
+#include "core/templates/rid.h"
+#include "core/templates/vector.h"
+#include "servers/rendering/rendering_device_commons.h"
 
 // Headless deko3d shader bake (host tool). Enumerates the currently-registered
 // embedded RD shaders, bakes each variant into a DKSH-bearing container
@@ -44,6 +47,14 @@
 // Requires an RD renderer to be initialized first (so the embedded shaders
 // exist). Baking the game's own material shaders additionally requires loading
 // its resources; this first cut covers the built-in/embedded set.
+//
+// After a --deko3d-capture run it also pre-builds the pipeline specialization
+// variants the game created (see deko3d_spec.h) as <p_output_pck>.spec/<key>.dkspec,
+// for sdmc:/switch/godot4/spec/.
 Error deko3d_bake_shaders(const String &p_output_pck);
+
+// RenderingDevice calls this for every pipeline it creates. During a capture run
+// it records the shader and specialization constants for deko3d_bake_shaders.
+void deko3d_capture_note_pipeline(RID p_shader, const Vector<RenderingDeviceCommons::PipelineSpecializationConstant> &p_constants);
 
 #endif // DEKO3D_SHADER_BAKER

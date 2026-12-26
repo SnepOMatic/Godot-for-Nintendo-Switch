@@ -48,6 +48,12 @@ FSR::FSR() {
 		variant = FSR_SHADER_VARIANT_FALLBACK;
 	}
 
+	// Only build the variant that is used: without FP16 the FP16 variant can't
+	// compile (on Switch, uam has no FP16 support).
+	shader_variant = variant;
+	fsr_shader.set_variant_enabled(FSR_SHADER_VARIANT_NORMAL, variant == FSR_SHADER_VARIANT_NORMAL);
+	fsr_shader.set_variant_enabled(FSR_SHADER_VARIANT_FALLBACK, variant == FSR_SHADER_VARIANT_FALLBACK);
+
 	shader_version = fsr_shader.version_create();
 	pipeline.create_compute_pipeline(fsr_shader.version_get_shader(shader_version, variant));
 }
@@ -67,7 +73,11 @@ void FSR::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_te
 	Size2i target_size = p_render_buffers->get_target_size();
 	float fsr_upscale_sharpness = p_render_buffers->get_fsr_sharpness();
 
-	if (!p_render_buffers->has_texture(SNAME("FSR"), SNAME("upscale_texture"))) {
+	// No upscale (Switch --switch-sharpen at a 3D scale of 100%): skip EASU and
+	// run RCAS straight from the source, as a sharpening-only pass.
+	const bool sharpen_only = internal_size == target_size;
+
+	if (!sharpen_only && !p_render_buffers->has_texture(SNAME("FSR"), SNAME("upscale_texture"))) {
 		RD::DataFormat format = p_render_buffers->get_base_data_format();
 		uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
 		uint32_t layers = 1; // we only need one layer, in multiview we're processing one layer at a time.
@@ -75,7 +85,7 @@ void FSR::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_te
 		p_render_buffers->create_texture(SNAME("FSR"), SNAME("upscale_texture"), format, usage_bits, RD::TEXTURE_SAMPLES_1, target_size, layers);
 	}
 
-	RID upscale_texture = p_render_buffers->get_texture(SNAME("FSR"), SNAME("upscale_texture"));
+	RID upscale_texture = sharpen_only ? RID() : p_render_buffers->get_texture(SNAME("FSR"), SNAME("upscale_texture"));
 
 	FSRUpscalePushConstant push_constant;
 	memset(&push_constant, 0, sizeof(FSRUpscalePushConstant));
@@ -92,26 +102,29 @@ void FSR::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_te
 	push_constant.upscaled_height = target_size.height;
 	push_constant.sharpness = fsr_upscale_sharpness;
 
-	RID shader = fsr_shader.version_get_shader(shader_version, 0);
+	// The uniform sets must come from the variant the pipeline was built from.
+	RID shader = fsr_shader.version_get_shader(shader_version, shader_variant);
 	ERR_FAIL_COND(shader.is_null());
 
 	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	//FSR Easc
-	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { default_sampler, p_source_rd_texture });
-	RD::Uniform u_upscale_texture(RD::UNIFORM_TYPE_IMAGE, 0, { upscale_texture });
+	if (!sharpen_only) {
+		RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { default_sampler, p_source_rd_texture });
+		RD::Uniform u_upscale_texture(RD::UNIFORM_TYPE_IMAGE, 0, { upscale_texture });
 
-	push_constant.pass = FSR_UPSCALE_PASS_EASU;
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_upscale_texture), 1);
+		push_constant.pass = FSR_UPSCALE_PASS_EASU;
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_upscale_texture), 1);
 
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(FSRUpscalePushConstant));
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(FSRUpscalePushConstant));
 
-	RD::get_singleton()->compute_list_dispatch(compute_list, dispatch_x, dispatch_y, 1);
-	RD::get_singleton()->compute_list_add_barrier(compute_list);
+		RD::get_singleton()->compute_list_dispatch(compute_list, dispatch_x, dispatch_y, 1);
+		RD::get_singleton()->compute_list_add_barrier(compute_list);
+	}
 
 	//FSR Rcas
-	RD::Uniform u_upscale_texture_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { default_sampler, upscale_texture });
+	RD::Uniform u_upscale_texture_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, { default_sampler, sharpen_only ? p_source_rd_texture : upscale_texture });
 	RD::Uniform u_destination_texture(RD::UNIFORM_TYPE_IMAGE, 0, { p_destination_texture });
 
 	push_constant.pass = FSR_UPSCALE_PASS_RCAS;

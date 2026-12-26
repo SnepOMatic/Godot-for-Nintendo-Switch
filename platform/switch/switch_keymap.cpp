@@ -273,7 +273,7 @@ void SwitchKeymap::_log_game_actions() {
 	}
 }
 
-void SwitchKeymap::process(Input *p_input, PadState *p_pad) {
+void SwitchKeymap::process(Input *p_input, PadState *p_pad, u64 p_ignore) {
 	if (!actions_logged) {
 		actions_logged = true;
 		_log_game_actions();
@@ -281,7 +281,7 @@ void SwitchKeymap::process(Input *p_input, PadState *p_pad) {
 	if (bindings.is_empty()) {
 		return;
 	}
-	const u64 buttons = padGetButtons(p_pad);
+	const u64 buttons = padGetButtons(p_pad) & ~p_ignore;
 	const HidAnalogStickState sticks[2] = { padGetStickPos(p_pad, 0), padGetStickPos(p_pad, 1) };
 
 	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();

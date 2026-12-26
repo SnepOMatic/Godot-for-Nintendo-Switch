@@ -1875,9 +1875,16 @@ void RendererSceneRenderRD::init() {
 	if (can_use_vrs) {
 		vrs = memnew(RendererRD::VRS);
 	}
+#ifdef __SWITCH__
+	// Switch: FSR 1 also runs under the Mobile renderer. deko3d has compute and
+	// storage images, and the render target is created with the storage bit, so
+	// FSR upscaling and the --switch-sharpen RCAS pass work there too.
+	fsr = memnew(RendererRD::FSR);
+#else
 	if (can_use_storage) {
 		fsr = memnew(RendererRD::FSR);
 	}
+#endif
 #ifdef METAL_ENABLED
 	mfx_spatial = memnew(RendererRD::MFXSpatialEffect);
 #endif

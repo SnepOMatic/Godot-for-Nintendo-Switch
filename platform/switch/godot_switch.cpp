@@ -25,6 +25,9 @@
 #include "switch_keymap.h"
 #include "switch_clocks.h"
 
+// servers/rendering/renderer_viewport.cpp: keep FSR on at 100% 3D scale (--switch-sharpen).
+extern bool godot_switch_sharpen;
+
 // [Switch] One log per run: sdmc:/godot/logs/<prefix>_<YYYYMMDD_HHMMSS>.txt,
 // keeping the newest SWITCH_LOG_KEEP of them. Written into r_path.
 #define SWITCH_LOG_KEEP 30
@@ -223,6 +226,7 @@ int main(int argc, char *argv[]) {
 	const char *keymap_arg = nullptr;
 	int debug_draw = 0; // --switch-debug-draw
 	String project_overrides; // --switch-setting, one "path=value" per line
+	String patch_packs; // --switch-patch-pack, one path per line
 	const char *main_pack_arg = nullptr;
 	bool has_log_file = false;
 	for (int i = 1; i < argc; i++) {
@@ -334,6 +338,52 @@ int main(int argc, char *argv[]) {
 			if (s >= 0.25f && s < 1.0f) {
 				os.forced_render_scale = s;
 			}
+		} else if (strncmp(argv[i], "--switch-dynamic-res=", 21) == 0) {
+			// Dynamic resolution (switch_dynres.h): <fps>[,<floor>], e.g. 30,0.5.
+			// The 3D scale moves between --switch-render-scale (or 100%) and the
+			// floor to hold <fps>.
+			const float fps = (float)atof(argv[i] + 21);
+			const char *comma = strchr(argv[i] + 21, ',');
+			if (fps >= 15.0f && fps <= 60.0f) {
+				os.dynres_fps = fps;
+				if (comma) {
+					const float fl = (float)atof(comma + 1);
+					if (fl >= 0.25f && fl <= 1.0f) {
+						os.dynres_floor = fl;
+					}
+				}
+			}
+		} else if (strncmp(argv[i], "--switch-upscale=", 17) == 0) {
+			// The 3D upscaler: bilinear, or AMD FSR 1 (sharper; costs a little GPU).
+			const char *m = argv[i] + 17;
+			if (strcmp(m, "fsr") == 0) {
+				os.forced_scaling_3d_mode = (int)Viewport::SCALING_3D_MODE_FSR;
+			} else if (strcmp(m, "bilinear") == 0) {
+				os.forced_scaling_3d_mode = (int)Viewport::SCALING_3D_MODE_BILINEAR;
+			}
+		} else if (strncmp(argv[i], "--switch-sharpen", 16) == 0 && (argv[i][16] == '\0' || argv[i][16] == '=')) {
+			// Image sharpening (AMD FSR 1's RCAS, like Ounce2NX's sharpen stage):
+			// --switch-sharpen[=<0..1>], 0.5 by default. Applies the FSR
+			// upscaler, and keeps a sharpening-only pass at a 3D scale of 100%.
+			const float s = argv[i][16] == '=' ? (float)atof(argv[i] + 17) : 0.5f;
+			if (s > 0.0f && s <= 1.0f) {
+				os.sharpen = s;
+				godot_switch_sharpen = true;
+			}
+		} else if (strncmp(argv[i], "--switch-patch-pack=", 20) == 0 || (strcmp(argv[i], "--switch-patch-pack") == 0 && i + 1 < argc)) {
+			// A Godot patch .pck mounted over the game's (core/config/project_settings.cpp);
+			// may be given several times, applied in order. Forms as --switch-dksh.
+			const char *value = argv[i][19] == '=' ? argv[i] + 20 : argv[++i];
+			String patch = String::utf8(value);
+			if (patch.length() >= 2 && patch.begins_with("\"") && patch.ends_with("\"")) {
+				patch = patch.substr(1, patch.length() - 2);
+			}
+			patch_packs += patch + "\n";
+		} else if (strcmp(argv[i], "--switch-steam-stub") == 0) {
+			// A neutral "Steam" singleton for games built with GodotSteam: Steam
+			// reports "not running" and nothing is owned (switch_steam_stub.cpp).
+			// Registered in Main::setup2, before the script languages start.
+			os.set_environment("GODOT_SWITCH_STEAM_STUB", "1");
 		} else if (strcmp(argv[i], "--switch-perf") == 0) {
 			os.perf_logging = true;
 		} else if (strncmp(argv[i], "--switch-buttons=", 17) == 0) {
@@ -390,6 +440,9 @@ int main(int argc, char *argv[]) {
 	if (!project_overrides.is_empty()) {
 		os.set_environment("GODOT_SWITCH_PROJECT_SETTINGS", project_overrides); // Read by ProjectSettings::setup.
 	}
+	if (!patch_packs.is_empty()) {
+		os.set_environment("GODOT_SWITCH_PATCH_PACKS", patch_packs); // Read by ProjectSettings::_setup.
+	}
 
 	// Always keep a log: Godot only writes one by default on PC (project setting
 	// debug/file_logging/enable_file_logging.pc), so games launched from the
@@ -398,8 +451,22 @@ int main(int argc, char *argv[]) {
 	static char log_path[256];
 	if (!has_log_file) {
 		switch_make_log_path("godot4", log_path, sizeof log_path);
-		args[arg_count++] = (char *)"--log-file";
-		args[arg_count++] = log_path;
+		// Before any "--"/"++": arguments after it belong to the game
+		// (OS.get_cmdline_user_args), e.g. "extra = -- --qa-unlock=..." in the
+		// picker's settings, and Godot wouldn't see --log-file there.
+		int at = arg_count;
+		for (int k = 0; k < arg_count; k++) {
+			if (strcmp(args[k], "--") == 0 || strcmp(args[k], "++") == 0) {
+				at = k;
+				break;
+			}
+		}
+		for (int k = arg_count - 1; k >= at; k--) {
+			args[k + 2] = args[k];
+		}
+		args[at] = (char *)"--log-file";
+		args[at + 1] = log_path;
+		arg_count += 2;
 	}
 
 	switch_cpu_sampler_start(); // SWITCH_CPU_SAMPLE=1 (switch_cpu_sampler.c)

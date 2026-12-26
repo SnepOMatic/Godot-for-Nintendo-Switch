@@ -274,6 +274,10 @@ Error ScriptServer::unregister_language(const ScriptLanguage *p_language) {
 
 void ScriptServer::init_languages() {
 	{ // Load global classes.
+		// Exports from Godot 4.4 and older list classes without "is_abstract" and
+		// "is_tool" (added in 4.5). Skipping those entries left every `class_name`
+		// type unknown ("Could not find type ... in the current scope"), so both
+		// default to false, which is what those versions meant.
 		global_classes_clear();
 #ifndef DISABLE_DEPRECATED
 		if (ProjectSettings::get_singleton()->has_setting("_global_script_classes")) {
@@ -281,10 +285,10 @@ void ScriptServer::init_languages() {
 
 			for (const Variant &script_class : script_classes) {
 				Dictionary c = script_class;
-				if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base") || !c.has("is_abstract") || !c.has("is_tool")) {
+				if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base")) {
 					continue;
 				}
-				add_global_class(c["class"], c["base"], c["language"], c["path"], c["is_abstract"], c["is_tool"]);
+				add_global_class(c["class"], c["base"], c["language"], c["path"], c.get("is_abstract", false), c.get("is_tool", false));
 			}
 			ProjectSettings::get_singleton()->clear("_global_script_classes");
 		}
@@ -293,10 +297,10 @@ void ScriptServer::init_languages() {
 		Array script_classes = ProjectSettings::get_singleton()->get_global_class_list();
 		for (const Variant &script_class : script_classes) {
 			Dictionary c = script_class;
-			if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base") || !c.has("is_abstract") || !c.has("is_tool")) {
+			if (!c.has("class") || !c.has("language") || !c.has("path") || !c.has("base")) {
 				continue;
 			}
-			add_global_class(c["class"], c["base"], c["language"], c["path"], c["is_abstract"], c["is_tool"]);
+			add_global_class(c["class"], c["base"], c["language"], c["path"], c.get("is_abstract", false), c.get("is_tool", false));
 		}
 	}
 

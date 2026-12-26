@@ -1,0 +1,45 @@
+diff --git a/util/godot/classes/rendering_server.cpp b/util/godot/classes/rendering_server.cpp
+index a775d6ea..130afaa6 100644
+--- a/util/godot/classes/rendering_server.cpp
++++ b/util/godot/classes/rendering_server.cpp
+@@ -123,6 +123,10 @@ RenderDriverName get_current_rendering_driver() {
+ 		return RENDER_DRIVER_OPENGL3_ANGLE;
+ 	}
+ 
++	if (name == "deko3d") {
++		return RENDER_DRIVER_DEKO3D;
++	}
++
+ 	ZN_PRINT_WARNING(format("Rendering driver {} is unknown", name));
+ 	return RENDER_DRIVER_UNKNOWN;
+ }
+diff --git a/util/godot/classes/rendering_server.h b/util/godot/classes/rendering_server.h
+index 774a5161..32186a53 100644
+--- a/util/godot/classes/rendering_server.h
++++ b/util/godot/classes/rendering_server.h
+@@ -82,6 +82,7 @@ enum RenderDriverName {
+ 	RENDER_DRIVER_OPENGL3,
+ 	RENDER_DRIVER_OPENGL3_ES,
+ 	RENDER_DRIVER_OPENGL3_ANGLE,
++	RENDER_DRIVER_DEKO3D, // Nintendo Switch homebrew port
+ 	RENDER_DRIVER_UNKNOWN,
+ };
+ 
+diff --git a/util/thread/thread.cpp b/util/thread/thread.cpp
+index 8036c0a6..78fa160b 100644
+--- a/util/thread/thread.cpp
++++ b/util/thread/thread.cpp
+@@ -95,7 +95,13 @@ void Thread::sleep_usec(uint32_t microseconds) {
+ }
+ 
+ unsigned int Thread::get_hardware_concurrency() {
++#if defined(ZN_GODOT)
++	// std::thread::hardware_concurrency() may return 0 when it can't tell (e.g. devkitA64's libstdc++),
++	// while Godot's platform layer knows how many cores are usable.
++	return OS::get_singleton()->get_processor_count();
++#else
+ 	return std::thread::hardware_concurrency();
++#endif
+ }
+ 
+ namespace {

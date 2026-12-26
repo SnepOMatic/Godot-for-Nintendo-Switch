@@ -46,13 +46,13 @@ if [[ "$(head -c 8 "$GAME" | od -An -tu4 -j4 | tr -d ' ')" == "1" ]]; then
     exit 0
 fi
 
-RENDERING_DRIVER="vulkan"
-RENDERING_METHOD="mobile"
-
-./bin/godot.linuxbsd.editor.x86_64 \
-    --rendering-driver ${RENDERING_DRIVER} \
-    --rendering-method ${RENDERING_METHOD} \
-    --main-pack "${GAME}" \
-    --deko3d-capture "${GAME}.dksh" \
-    --log-file "${GAME}_capture.log" \
-    2>&1
+# Superseded by engine-picker's prebuild_shaders.sh, which bakes with this
+# engine's own uam fork (the old path here used devkitPro's stock uam through an
+# old editor build) and zips the result for the SD card. This runs it in play
+# ("capture") mode, as this script always did.
+PREBUILD="$(dirname "$0")/../engine-picker/prebuild_shaders.sh"
+if [[ -f "$PREBUILD" ]]; then
+    exec bash "$PREBUILD" --play --keep --out "$(dirname "$GAME")" "$GAME"
+fi
+echo "prebuild_shaders.sh not found next to this checkout (../engine-picker)." >&2
+exit 1

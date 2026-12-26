@@ -12,6 +12,11 @@
 #include "os_switch.h"
 #include "switch_clocks.h"
 #include "switch_keymap.h"
+#include "core/templates/local_vector.h"
+#include "scene/gui/line_edit.h"
+#include "scene/gui/text_edit.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "servers/display/native_menu.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -59,6 +64,114 @@ void DisplayServerSwitch::_dispatch_input_events(const Ref<InputEvent> &p_event)
 	static_cast<DisplayServerSwitch *>(get_singleton())->_dispatch_input_event(p_event);
 }
 
+// --- Text input: the system keyboard ------------------------------------------
+
+// Shows the Switch keyboard (blocks until it closes). True with r_text on OK.
+static bool _switch_keyboard(const String &p_header, const String &p_guide, const String &p_initial, int p_type, int p_max_length, bool p_multiline, bool p_secret, String &r_text) {
+	SwkbdConfig kbd;
+	if (R_FAILED(swkbdCreate(&kbd, 0))) {
+		return false;
+	}
+	if (p_secret || p_type == DisplayServerEnums::KEYBOARD_TYPE_PASSWORD) {
+		swkbdConfigMakePresetPassword(&kbd);
+	} else {
+		swkbdConfigMakePresetDefault(&kbd);
+	}
+	if (p_type == DisplayServerEnums::KEYBOARD_TYPE_NUMBER || p_type == DisplayServerEnums::KEYBOARD_TYPE_NUMBER_DECIMAL || p_type == DisplayServerEnums::KEYBOARD_TYPE_PHONE) {
+		swkbdConfigSetType(&kbd, SwkbdType_NumPad);
+		if (p_type == DisplayServerEnums::KEYBOARD_TYPE_NUMBER_DECIMAL) {
+			swkbdConfigSetLeftOptionalSymbolKey(&kbd, ".");
+		}
+	}
+	if (p_multiline) {
+		swkbdConfigSetTextDrawType(&kbd, SwkbdTextDrawType_Box);
+	}
+	if (!p_header.is_empty()) {
+		swkbdConfigSetHeaderText(&kbd, p_header.utf8().get_data());
+	}
+	if (!p_guide.is_empty()) {
+		swkbdConfigSetGuideText(&kbd, p_guide.utf8().get_data());
+	}
+	swkbdConfigSetInitialText(&kbd, p_initial.utf8().get_data());
+	const int max_chars = p_max_length > 0 ? MIN(p_max_length, 2000) : (p_multiline ? 2000 : 500);
+	swkbdConfigSetStringLenMax(&kbd, max_chars);
+	LocalVector<char> out;
+	out.resize(max_chars * 4 + 1); // UTF-8.
+	memset(out.ptr(), 0, out.size());
+	const Result rc = swkbdShow(&kbd, out.ptr(), out.size());
+	swkbdClose(&kbd);
+	if (R_FAILED(rc)) {
+		return false; // Cancelled.
+	}
+	r_text = String::utf8(out.ptr());
+	return true;
+}
+
+// The LineEdit/TextEdit being edited in the main window, if any.
+static Control *_switch_focused_text_field() {
+	SceneTree *tree = SceneTree::get_singleton();
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return nullptr;
+	}
+	Control *c = root->gui_get_focus_owner();
+	if (!c || !c->is_visible_in_tree()) {
+		return nullptr;
+	}
+	if (LineEdit *le = Object::cast_to<LineEdit>(c)) {
+		return le->is_editable() ? c : nullptr;
+	}
+	if (TextEdit *te = Object::cast_to<TextEdit>(c)) {
+		return te->is_editable() ? c : nullptr;
+	}
+	return nullptr;
+}
+
+void DisplayServerSwitch::_process_text_input() {
+	Control *field = _switch_focused_text_field();
+	bool open = vk_requested;
+	vk_requested = false;
+	if (joypad) {
+		open |= joypad->take_minus_press() && field;
+		joypad->text_input_active = field != nullptr;
+	}
+	if (!open || !field) {
+		return;
+	}
+	LineEdit *le = Object::cast_to<LineEdit>(field);
+	TextEdit *te = Object::cast_to<TextEdit>(field);
+	String text;
+	const bool ok = le ? _switch_keyboard(String(), le->get_placeholder(), le->get_text(), (int)le->get_virtual_keyboard_type(), le->get_max_length(), false, le->is_secret(), text)
+					   : _switch_keyboard(String(), te->get_placeholder(), te->get_text(), DisplayServerEnums::KEYBOARD_TYPE_MULTILINE, 0, true, false, text);
+	if (!ok) {
+		return;
+	}
+	if (le) {
+		// As if typed and confirmed with Enter.
+		le->set_text(text);
+		le->set_caret_column(le->get_text().length());
+		le->emit_signal(SNAME("text_changed"), le->get_text());
+		le->emit_signal(SNAME("text_submitted"), le->get_text());
+	} else {
+		te->set_text(text);
+		const int last = MAX(te->get_line_count() - 1, 0);
+		te->set_caret_line(last);
+		te->set_caret_column(te->get_line(last).length());
+		te->emit_signal(SNAME("text_changed"));
+	}
+}
+
+Error DisplayServerSwitch::dialog_input_text(String p_title, String p_description, String p_partial, const Callable &p_callback) {
+	String text;
+	if (!_switch_keyboard(p_title, p_description, p_partial, DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, 0, false, false, text)) {
+		text = p_partial; // Cancelled: as a desktop dialog's Cancel, keep the text it had.
+	}
+	if (p_callback.is_valid()) {
+		p_callback.call_deferred(text);
+	}
+	return OK;
+}
+
 void DisplayServerSwitch::_dispatch_input_event(const Ref<InputEvent> &p_event) {
 	if (input_event_callback.is_valid()) {
 		input_event_callback.call(p_event);
@@ -68,6 +181,8 @@ void DisplayServerSwitch::_dispatch_input_event(const Ref<InputEvent> &p_event) 
 bool DisplayServerSwitch::has_feature(DisplayServerEnums::Feature p_feature) const {
 	switch (p_feature) {
 		case DisplayServerEnums::FEATURE_TOUCHSCREEN:
+		case DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD:
+		case DisplayServerEnums::FEATURE_NATIVE_DIALOG_INPUT:
 			return true;
 		default:
 			return false;
@@ -195,6 +310,7 @@ void DisplayServerSwitch::process_events() {
 		joypad->process();
 	}
 	_process_touch();
+	_process_text_input();
 	Input::get_singleton()->flush_buffered_events();
 
 	// If boost clocks were requested, re-apply them when the console

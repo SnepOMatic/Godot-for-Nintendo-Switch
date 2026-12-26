@@ -1,0 +1,200 @@
+name: 🚀 Switch release
+# One release with both runtimes: godot3_loader.nro and godot4_loader.nro.
+#
+#   git tag 4.7.3.1-switch && git push origin 4.7.3.1-switch
+#
+# publishes one, from the heads of the two branches below (whichever branch the tag is
+# on). This file is the same in both branches: keep it so. Started by hand it is a trial
+# run: it builds everything, but only leaves the files on the run's page.
+#
+# The build number is 100 + the number of runs of this workflow, so it only goes up.
+# engine-picker compares it with the installed one. An engine whose branch hasn't changed
+# since the last release is taken over from there, number included, so nobody is asked to
+# download the same thing again.
+on:
+  push:
+    tags: ["*-switch", "switch-v*"]
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Build both, even if nothing changed
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: switch-release
+  cancel-in-progress: false
+
+env:
+  GODOT4_BRANCH: 4.7.2-unstable-switch
+  GODOT3_BRANCH: 3.6.3-stable_switch
+  SCONS_CACHE_LIMIT: 4096
+
+jobs:
+  plan:
+    name: What to build
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      godot4_sha: ${{ steps.plan.outputs.godot4_sha }}
+      godot3_sha: ${{ steps.plan.outputs.godot3_sha }}
+      godot4_reuse: ${{ steps.plan.outputs.godot4_reuse }}
+      godot3_reuse: ${{ steps.plan.outputs.godot3_reuse }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          set -euo pipefail
+          echo "build=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          gh release download -R "$GITHUB_REPOSITORY" -p version.json -O last.json 2>/dev/null || echo '{"files":[]}' > last.json
+          for e in godot4:$GODOT4_BRANCH godot3:$GODOT3_BRANCH; do
+            id=${e%%:*}; branch=${e#*:}
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
+            last=$(jq -r --arg id "$id" '.files[] | select(.id == $id) | .commit' last.json)
+            reuse=false
+            if [ "$sha" = "$last" ] && [ "$REBUILD" != true ]; then reuse=true; fi
+            echo "${id}_sha=$sha" >> "$GITHUB_OUTPUT"
+            echo "${id}_reuse=$reuse" >> "$GITHUB_OUTPUT"
+            echo "$id: $branch at $sha, unchanged since the last release: $reuse" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  godot4:
+    name: Godot 4
+    needs: plan
+    if: needs.plan.outputs.godot4_reuse != 'true'
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:20260219 # see misc/switch/ci_build.sh
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.godot4_sha }}
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.scons_cache/
+          key: switch-template-release-${{ needs.plan.outputs.godot4_sha }}
+          restore-keys: switch-template-
+      - name: Build
+        env:
+          SCONS_CACHE: ${{ github.workspace }}/.scons_cache/
+          SWITCH_BUILD_NUMBER: ${{ needs.plan.outputs.build }}
+        run: |
+          bash misc/switch/ci_build.sh
+          mkdir -p dist
+          cp bin/switch_template_release.mono.nro dist/godot4_loader.nro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot4
+          path: dist/godot4_loader.nro
+          if-no-files-found: error
+
+  godot3-glue:
+    name: Godot 3 C# bindings
+    needs: plan
+    if: needs.plan.outputs.godot3_reuse != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.godot3_sha }}
+      - name: Install Mono and SCons
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mono-complete pkg-config
+          python3 -m pip install --break-system-packages scons
+      - run: bash modules/mono/generate_glue_switch.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot3-glue
+          path: |
+            modules/mono/glue/*.gen.*
+            bin/GodotSharp_switch/GodotSharp.dll
+          if-no-files-found: error
+          retention-days: 3
+
+  godot3:
+    name: Godot 3
+    needs: [plan, godot3-glue]
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:20260219 # see misc/switch/ci_build.sh
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.godot3_sha }}
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot3-glue
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.scons_cache/
+          key: switch3-release-${{ needs.plan.outputs.godot3_sha }}
+          restore-keys: switch3-
+      - name: Build
+        env:
+          SCONS_CACHE: ${{ github.workspace }}/.scons_cache/
+          SWITCH_BUILD_NUMBER: ${{ needs.plan.outputs.build }}
+        run: |
+          bash misc/switch/ci_build.sh
+          mkdir -p dist
+          cp bin/switch_release.mono.nro dist/godot3_loader.nro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot3
+          path: dist/godot3_loader.nro
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [plan, godot4, godot3]
+    # Runs when each engine was built or taken over, never after a failed build.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.godot4.result == 'success' || needs.plan.outputs.godot4_reuse == 'true') &&
+      (needs.godot3.result == 'success' || needs.plan.outputs.godot3_reuse == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: misc/switch
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: godot[34]
+          path: dist
+          merge-multiple: true
+      - name: Take over unchanged engines from the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          if [ "${{ needs.plan.outputs.godot4_reuse }}" = true ]; then gh release download -R "$GITHUB_REPOSITORY" -p godot4_loader.nro -D dist; fi
+          if [ "${{ needs.plan.outputs.godot3_reuse }}" = true ]; then gh release download -R "$GITHUB_REPOSITORY" -p godot3_loader.nro -D dist; fi
+      - name: version.json
+        run: |
+          python3 misc/switch/release_manifest.py --out dist/version.json \
+            "godot4=dist/godot4_loader.nro@${{ needs.plan.outputs.godot4_sha }}" \
+            "godot3=dist/godot3_loader.nro@${{ needs.plan.outputs.godot3_sha }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/
+      - name: Publish
+        if: github.ref_type == 'tag' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          Godot runtimes for Nintendo Switch homebrew: $(jq -r '[.files[].version] | join(", ")' dist/version.json).
+
+          engine-picker installs these for you (+ in the picker). By hand: copy the .nro files to \`sdmc:/switch/engines/\`.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/*.nro dist/version.json -R "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --title "$GITHUB_REF_NAME (build ${{ needs.plan.outputs.build }})" --notes-file notes.md

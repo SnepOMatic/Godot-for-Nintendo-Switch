@@ -13,11 +13,11 @@ Working, still in development. Commercial and itch.io games, 2D and 3D, run with
 it. Implemented: device and queues, command buffers, fences and semaphores, the
 swap chain and present, buffers and memory, textures (block-linear, including
 the GPU's native ETC2/EAC and ASTC compressed formats) and samplers, render
-passes, graphics and compute pipelines, uniform sets, and the shader path below.
+passes, graphics and compute pipelines, uniform sets, timestamp queries (GPU
+timing for Godot's profiler and dynamic resolution), and the shader path below.
 
 Not implemented yet (they log `... is not implemented yet` once and do nothing):
 
-- timestamp query pools (GPU profiling)
 - indirect draws (`command_render_draw_indirect`, `..._indexed_indirect`,
   `..._indexed_indirect_count`) and secondary command buffers
 - `command_clear_buffer`, `command_clear_depth_stencil_texture`,

@@ -69,6 +69,7 @@ private:
 
 	FsrUpscaleShaderRD fsr_shader;
 	RID shader_version;
+	int shader_variant = 0; // FSR_SHADER_VARIANT_NORMAL (FP16) or _FALLBACK (FP32).
 	PipelineDeferredRD pipeline;
 };
 

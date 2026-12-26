@@ -11,6 +11,7 @@ files = [
     "gl_manager_switch.cpp",
     "joypad_switch.cpp",
     "switch_keymap.cpp",
+    "switch_steam_stub.cpp",  # --switch-steam-stub: neutral "Steam" singleton
     "switch_mbedtls_entropy.c",
     "switch_exit.c",
     "switch_crash_handler.c",  # CPU faults -> sdmc:/godot/crash_godot4.txt
@@ -31,11 +32,18 @@ if env.get("module_mono_enabled", False):
 prog = env.add_program("#bin/godot", files)
 
 dkp = os.environ["DEVKITPRO"]
-version_str = "4.7.0"
+
+import version
+
+# "4.7.3-b101" for a release (the build number is set by .github/workflows/switch_release.yml),
+# "4.7.3-dev" for any other build. engine-picker reads this to look for updates. Max. 15 characters.
+version_str = "{}.{}.{}".format(version.major, version.minor, version.patch)
+build_number = os.environ.get("SWITCH_BUILD_NUMBER", "")
+version_str += "-b" + build_number if build_number else "-dev"
 
 env.Command(
     "nacp_default.nacp",
-    None,
+    env.Value(version_str),  # Rebuilt when it changes.
     dkp + "/tools/bin/nacptool --create Godot 'Stary & Cpasjuste' " + version_str + " $TARGET",
 )
 

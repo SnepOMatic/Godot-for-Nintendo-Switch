@@ -438,6 +438,20 @@ ConstantFolding::visit(BasicBlock *bb)
    return true;
 }
 
+// Fix from Ounce2NX (MIT): the condition of a comparison that is true exactly
+// where the one of cc is false. inverseCondCode (cc ^ 7) gives that for
+// integers only: for floats !(a < b) is a >= b or unordered (a or b NaN), so
+// the unordered bit flips too. False for the conditions without an inverse
+// here (never, always, unordered alone, flags).
+static bool
+invertCompare(CondCode &cc, DataType sTy)
+{
+   if ((cc & ~15) || (cc & 7) == 0 || (cc & 7) == 7)
+      return false;
+   cc = static_cast<CondCode>(isFloatType(sTy) ? cc ^ 15 : (cc & 7) ^ 7);
+   return true;
+}
+
 CmpInstruction *
 ConstantFolding::findOriginForTestWithZero(Value *value)
 {
@@ -981,21 +995,27 @@ ConstantFolding::createMul(DataType ty, Value *def, Value *a, int64_t b, Value *
    }
 
    //a * (2^shl + 1) -> a << shl + a
-   //a * -(2^shl + 1) -> -a << shl + a
    //a * (2^shl - 1) -> a << shl - a
-   //a * -(2^shl - 1) -> -a << shl - a
+   //a * -(2^shl - 1) -> -a << shl + a
+   // Fix from Ounce2NX (MIT): the sign of b belongs to the whole product. Mesa
+   // put it on the shifted operand only, so a * -5 gave -3 * a; and both
+   // operands negated is ISCADD.PO on GM107, (a << shl) + a + 1, so a * -3
+   // gave 5 * a + 1. ISCADD negates one operand at most: a * -(2^shl + 1)
+   // (and a * -2, shl 0) stays a multiply.
    if (typeSizeof(ty) == 4 &&
        (util_is_power_of_two_or_zero64(absB - 1) ||
         util_is_power_of_two_or_zero64(absB + 1)) &&
        target->isOpSupported(OP_SHLADD, TYPE_U32)) {
       bool subA = util_is_power_of_two_or_zero64(absB + 1);
+      if (b < 0 && !subA)
+         return false;
       int shl = subA ? util_logbase2_64(absB + 1) : util_logbase2_64(absB - 1);
 
       Value *res = c ? bld.getSSA() : def;
       Instruction *insn = bld.mkOp3(OP_SHLADD, TYPE_U32, res, a, bld.mkImm(shl), a);
       if (b < 0)
          insn->src(0).mod = Modifier(NV50_IR_MOD_NEG);
-      if (subA)
+      else if (subA)
          insn->src(2).mod = Modifier(NV50_IR_MOD_NEG);
 
       if (c)
@@ -1099,7 +1119,12 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
             i->src(0).mod = 0;
          i->setSrc(1, NULL);
       } else
-      if (!i->postFactor && (imm0.isInteger(2) || imm0.isInteger(-2))) {
+      // Fix from Ounce2NX (MIT): not for an integer a * 2 that would become
+      // -a + -a. GM107 encodes an IADD with both operands negated as IADD.PO
+      // (a + b + 1), and Mesa's integer ADD takes one negation at most
+      // (TargetNVC0::isModSupported). Such a multiply stays one.
+      if (!i->postFactor && (imm0.isInteger(2) || imm0.isInteger(-2)) &&
+          (isFloatType(i->dType) || i->src(t).mod.neg() == (int)imm0.isNegative())) {
          if (imm0.isNegative())
             i->src(t).mod = i->src(t).mod ^ Modifier(NV50_IR_MOD_NEG);
          i->op = OP_ADD;
@@ -1133,8 +1158,12 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
          if (i->op != OP_CVT)
             i->src(0).mod = 0;
       } else
+      // Fix from Ounce2NX (MIT): not for an integer a * 1 + c that would
+      // become -a + -c (IADD.PO on GM107, as for a * 2 above).
       if (i->subOp != NV50_IR_SUBOP_MUL_HIGH &&
-          (imm0.isInteger(1) || imm0.isInteger(-1))) {
+          (imm0.isInteger(1) || imm0.isInteger(-1)) &&
+          (isFloatType(i->dType) || !i->src(2).mod.neg() ||
+           i->src(t).mod.neg() == (int)imm0.isNegative())) {
          if (imm0.isNegative())
             i->src(t).mod = i->src(t).mod ^ Modifier(NV50_IR_MOD_NEG);
          if (s == 0) {
@@ -1339,8 +1368,14 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
       switch (ccZ) {
       case CC_LT: cc = CC_FL; break; // bool < 0 -- this is never true
       case CC_GE: cc = CC_TR; break; // bool >= 0 -- this is always true
-      case CC_EQ: cc = inverseCondCode(cc); break; // bool == 0 -- !bool
-      case CC_LE: cc = inverseCondCode(cc); break; // bool <= 0 -- !bool
+      // Fix from Ounce2NX (MIT): NaN-exact (invertCompare), and only for a SET
+      // without a predicate combine: the inverse of (a < b) && p is not
+      // (a >= b) && p.
+      case CC_EQ: // bool == 0 -- !bool
+      case CC_LE: // bool <= 0 -- !bool
+         if (si->op != OP_SET || si->srcExists(2) || !invertCompare(cc, si->sType))
+            return false;
+         break;
       case CC_GT: break; // bool > 0 -- bool
       case CC_NE: break; // bool != 0 -- bool
       default:
@@ -4009,12 +4044,76 @@ private:
    virtual bool visit(BasicBlock *);
 };
 
+// Fix from Ounce2NX (MIT): whether an instruction writes or reads memory that
+// another may access (constant buffers and vertex attributes are read-only;
+// local memory, the allocator's spill slots included, is per thread but still
+// memory). isCommutationLegal compares registers only.
+static bool
+writesMemory(const Instruction *i)
+{
+   switch (i->op) {
+   case OP_STORE:
+   case OP_ATOM:
+   case OP_SUSTB:
+   case OP_SUSTP:
+   case OP_SUREDB:
+   case OP_SUREDP:
+   case OP_MEMBAR:
+   case OP_BAR:
+   case OP_CCTL:
+      return true;
+   default:
+      return false;
+   }
+}
+
+static bool
+readsMemory(const Instruction *i)
+{
+   if (i->op == OP_LOAD)
+      return i->src(0).getFile() != FILE_MEMORY_CONST;
+   return i->op == OP_SULDB || i->op == OP_SULDP || i->asTex() != NULL;
+}
+
+// Output space: exports write it, emit and restart consume it, a VFETCH from
+// it (tessellation control) reads it. Two exports to different fixed
+// addresses commute.
+static bool
+outputAccess(const Instruction *i)
+{
+   return i->op == OP_EXPORT || i->op == OP_EMIT || i->op == OP_RESTART ||
+          (i->op == OP_VFETCH && i->src(0).getFile() == FILE_SHADER_OUTPUT);
+}
+
+static bool
+outputsCommute(const Instruction *a, const Instruction *b)
+{
+   if (!outputAccess(a) || !outputAccess(b))
+      return true;
+   if (a->op == OP_VFETCH && b->op == OP_VFETCH)
+      return true;
+   return a->op == OP_EXPORT && b->op == OP_EXPORT &&
+          !a->src(0).isIndirect(0) && !b->src(0).isIndirect(0) &&
+          a->getSrc(0)->reg.data.offset != b->getSrc(0)->reg.data.offset;
+}
+
 static bool
 isChainedCommutationLegal(Instruction *a, Instruction *b)
 {
+   // Fix from Ounce2NX (MIT): b moves up past every instruction between a and
+   // b. A load must not pass a store (a spill reload passed the store that
+   // fills its slot), nor a store a load or a store, nor an output access
+   // another one of the same output.
+   const bool bReads = readsMemory(b), bWrites = writesMemory(b);
    Instruction *it = b->prev;
    do {
       if (!it->isCommutationLegal(b))
+         return false;
+      if ((bReads || bWrites) && writesMemory(it))
+         return false;
+      if (bWrites && readsMemory(it))
+         return false;
+      if (!outputsCommute(it, b))
          return false;
       it = it->prev;
    } while (it != a);
@@ -4038,7 +4137,9 @@ PostRADualIssue::visit(BasicBlock *bb)
          if (!check || check->fixed || check->join || check->asFlow())
             break;
 
-         if (isChainedCommutationLegal(i, check) && target->canDualIssue(i, check)) {
+         // From Ounce2NX (MIT): the cheap pair check first; the walk back to i
+         // ran for every candidate and made this pass cubic in block length.
+         if (target->canDualIssue(i, check) && isChainedCommutationLegal(i, check)) {
             while (check->prev != i)
                bb->permuteAdjacent(check->prev, check);
             next = check;

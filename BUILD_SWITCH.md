@@ -125,6 +125,10 @@ The engine-picker sets most of these from its per-game settings.
 | `--switch-os-name=<Name>` | Identity reported via `OS.get_name()` (`Android`, `Windows`, `macOS`, `Linux`, `iOS`). Default `Switch`. `OS.has_feature("switch")` is always true. |
 | `--switch-clocks=boost` | Opt into boost-profile clocks (CPU 1785 / GPU 768 docked, 460 handheld), re-applied on dock/undock. Off by default - engine uses system clocks like a normal title. |
 | `--switch-render-scale=<0.5-1.0>` | 3D scene rendered at this fraction of the resolution and upscaled; 2D/UI stays sharp |
+| `--switch-dynamic-res=<fps>[,<floor>]` | Dynamic resolution: the 3D scale moves between `--switch-render-scale` (or 100%) and `<floor>` (default 0.5) to hold `<fps>`, from the GPU frame time |
+| `--switch-upscale=bilinear\|fsr` | The 3D upscaler: bilinear, or AMD FSR 1 (sharper, costs a little GPU). FSR also works under the Mobile renderer on Switch |
+| `--switch-sharpen[=<0..1>]` | Image sharpening with FSR 1's RCAS pass (like Ounce2NX's sharpen stage), 0.5 by default. Picks the FSR upscaler; at a 3D scale of 100% it runs RCAS alone. The picker's "Sharpening" row passes 0.3 / 0.6 / 0.9 |
+| `--switch-steam-stub` | A neutral `Steam` singleton for games built with GodotSteam (which can't load on the Switch): Steam reports "not running", nothing is owned, and each Steam call is logged once. For testing a game's fallbacks; it unlocks nothing |
 | `--switch-physics=<ticks>` | Physics ticks per second, with at most 3 physics steps per rendered frame |
 | `--switch-quality=<list>` | Comma-separated overrides: `msaa:N` (0 off, 1 2x, 2 4x), `ssaa:N` (0 off, 1 FXAA, 2 SMAA), `glow:0`, `shadows:N` (soft-shadow quality, 0 hard), ... |
 | `--switch-setting=<setting>=<value>` | Override any project setting at startup |
@@ -134,7 +138,7 @@ The engine-picker sets most of these from its per-game settings.
 | `--switch-keymap=<file>` | Joypad -> keyboard keymap for keyboard-only games |
 | `--switch-dotnet` | C# game: reserves the .NET managed heap at startup |
 | `--switch-debug-draw=<mode>` | Root viewport debug draw (`unshaded`, `lighting`, `overdraw`, `wireframe`, `normal`) |
-| `--switch-env=NAME=value` | Set an environment variable read by the drivers (diagnosis switches) |
+| `--switch-env=NAME=value` | Set an environment variable read by the drivers (diagnosis switches); e.g. `DEKO3D_UAM_MAXREG=64` compiles shaders that need more registers again with at most 64 (experiment: more warps per SM, but spills; kept only if it compiles) |
 
 Files on the SD card: logs in `sdmc:/godot/logs/`, crash details in
 `sdmc:/godot/crash_godot4.txt`, specialized-shader cache in
@@ -154,6 +158,28 @@ Fused builds (engine + game.pck in romfs) auto-load `romfs:/game.pck` on boot.
 
 `scripts/apk_to_pck.py` turns an Android export into a `.pck`, though the engine
 can also run the `.apk` directly with `--main-pack`.
+
+### Pre-building a game's shaders on a PC
+
+Without a bake, the Switch compiles each shader the first time a game uses it
+(and caches it in `sdmc:/switch/godot4/`). To do that on a PC instead, use
+engine-picker's `prebuild_shaders.sh` (or `prebuild_shaders.bat` from Windows):
+it takes a `.pck`, `.apk`, `.zip` or Godot executable and writes a zip to unzip
+at the root of the SD card (`godot/<game>.pck` + `godot/<game>.pck.dksh`, plus
+`switch/godot4/spec/*.dkspec` pipeline variants with `--play`).
+
+The baker is this engine built for Linux with `deko3d_shader_baker=yes`
+(`./build_engines.sh baker` in engine-picker). It links the same uam fork as the
+Switch build, so it produces the same code. Baked packs and spec variants are
+versioned by `drivers/deko3d/deko3d_cache_tag.h`: bump `DEKO3D_COMPILER_TAG` /
+`DEKO3D_SPEC_TAG` when the compiler's output changes, then rebuild the baker.
+A pack from an older baker is then ignored by the Switch (it compiles instead).
+
+Under the hood: `--deko3d-bake <out.dksh>` loads every scene and material in the
+game and bakes all their shader variants; `--deko3d-capture <out.dksh>` runs the
+game normally and bakes, at exit, everything it created, including the
+specialization constants of every pipeline (written to `<out.dksh>.spec/`).
+Run either with `--rendering-driver vulkan --rendering-method mobile`.
 
 ## Notes
 
