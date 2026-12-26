@@ -1364,10 +1364,10 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 			const int y1 = mm.size.height * (job.strip + 1) / job.strips;
 
 			RD::get_singleton()->draw_command_begin_label("Render Sky Radiance (amortized)");
-			RID texture_uniform_set = sky->get_textures((SkyTextureSetVersion)texset_of_pass[job.pass], sky_shader.default_shader_rd, p_render_buffers);
+			RID texture_uniform_set = sky->get_textures((SkyTextureSetVersion)texset_of_pass[job.pass], sky_shader.default_shader_rd, false, p_render_buffers);
 			RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(mm.framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, Rect2(), RDD::BreadcrumbMarker::SKY_PASS);
 			RD::get_singleton()->draw_list_enable_scissor(draw_list, Rect2(0, y0, mm.size.width, y1 - y0));
-			_render_sky(draw_list, p_time, mm.framebuffer, &shader_data->pipelines[version_of_pass[job.pass]], material->uniform_set, texture_uniform_set, cm, Basis(), p_global_pos, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
+			_render_sky(draw_list, p_time, mm.framebuffer, &shader_data->pipelines[version_of_pass[job.pass]], material_data->uniform_set, texture_uniform_set, cm, Basis(), p_global_pos, p_luminance_multiplier, p_brightness_multiplier, sky->uv_border_size);
 			RD::get_singleton()->draw_list_end();
 			RD::get_singleton()->draw_command_end_label();
 

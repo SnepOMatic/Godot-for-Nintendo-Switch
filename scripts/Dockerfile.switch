@@ -5,7 +5,7 @@
 FROM devkitpro/devkita64:latest
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends scons bison flex python3-mako \
+    && apt-get install -y --no-install-recommends scons bison flex python3-mako python3-zstandard \
     && rm -rf /var/lib/apt/lists/*
 
 # GL stack for the Compatibility renderer (platform/switch/detect.py links

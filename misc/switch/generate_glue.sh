@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Makes bin/GodotSharp_switch/GodotSharp.dll, the C# API that matches this engine. The Switch
 # build packs it into the .nro (platform/switch/SCsub). Only an editor build can generate its
-# sources, so this builds the Linux editor first (needs a .NET 8+ SDK, and the usual packages
+# sources, so this builds the Linux editor first (needs a .NET 10 SDK, and the usual packages
 # for building Godot on Linux).
 # Does nothing if the file is already there for this version; FORCE=1 makes it again (after
 # changing anything exposed to scripts).
@@ -9,7 +9,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 JOBS=${JOBS:-$(nproc)}
 OUT=bin/GodotSharp_switch
-VERSION=$(python3 -c 'import version as v; print("%d.%d.%d.%s" % (v.major, v.minor, v.patch, v.status))')
+RUNTIME=net9.0 # mono-nx
+VERSION=$(python3 -c 'import version as v; print("%d.%d.%d.%s" % (v.major, v.minor, v.patch, v.status))')-$RUNTIME
 
 if [ "${FORCE:-0}" != 1 ] && [ -s "$OUT/GodotSharp.dll" ] && [ "$(cat "$OUT/version.txt" 2>/dev/null)" = "$VERSION" ]; then
 	echo "== GodotSharp.dll for $VERSION is up to date"
@@ -29,7 +30,7 @@ echo "== generating the C# sources with $EDITOR_BIN"
 echo "== building GodotSharp.dll"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-"$DOTNET" build modules/mono/glue/GodotSharp/GodotSharp/GodotSharp.csproj -c Release
+"$DOTNET" build modules/mono/glue/GodotSharp/GodotSharp/GodotSharp.csproj -c Release -p:GodotSwitchRuntime=$RUNTIME
 cp modules/mono/glue/GodotSharp/GodotSharp/bin/Release/GodotSharp.dll "$OUT/"
 echo "$VERSION" > "$OUT/version.txt"
 ls -l "$OUT"

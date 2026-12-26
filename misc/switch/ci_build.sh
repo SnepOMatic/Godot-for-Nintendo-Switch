@@ -16,7 +16,7 @@ VOXEL_REF=${VOXEL_REF:-5c13111d4589f0a2b0ea7fb07837776ab714230b}
 echo "::group::Host tools"
 apt-get update
 apt-get install -y --no-install-recommends python3 python3-pip python3-mako bison flex git curl unzip patch ca-certificates
-python3 -m pip install --break-system-packages scons || python3 -m pip install scons
+python3 -m pip install --break-system-packages scons zstandard || python3 -m pip install scons zstandard
 echo "::endgroup::"
 
 echo "::group::devkitPro libraries"

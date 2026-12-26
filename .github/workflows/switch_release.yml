@@ -1,7 +1,8 @@
 name: 🚀 Switch release
-# One release with both runtimes: godot3_loader.nro and godot4_loader.nro.
+# One release with both runtimes, godot3_loader.nro and godot4_loader.nro, and
+# dotnet.zip: the .NET class library that C# games need on the SD card.
 #
-#   git tag 4.7.3.1-switch && git push origin 4.7.3.1-switch
+#   git tag 4.8.0.1-switch && git push origin 4.8.0.1-switch
 #
 # publishes one, from the heads of the two branches below (whichever branch the tag is
 # on). This file is the same in both branches: keep it so. Started by hand it is a trial
@@ -29,9 +30,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GODOT4_BRANCH: 4.7.2-unstable-switch
+  GODOT4_BRANCH: 4.8.0-unstable-switch
   GODOT3_BRANCH: 3.6.3-stable_switch
   SCONS_CACHE_LIMIT: 4096
+  # Names the contents of dotnet.zip (misc/switch/make_dotnet.sh). Change it when they
+  # change, or they are taken over from the last release.
+  DOTNET_ID: mono-nx-rel-3
 
 jobs:
   plan:
@@ -43,6 +47,7 @@ jobs:
       godot3_sha: ${{ steps.plan.outputs.godot3_sha }}
       godot4_reuse: ${{ steps.plan.outputs.godot4_reuse }}
       godot3_reuse: ${{ steps.plan.outputs.godot3_reuse }}
+      dotnet_reuse: ${{ steps.plan.outputs.dotnet_reuse }}
     steps:
       - id: plan
         env:
@@ -62,11 +67,47 @@ jobs:
             echo "${id}_reuse=$reuse" >> "$GITHUB_OUTPUT"
             echo "$id: $branch at $sha, unchanged since the last release: $reuse" | tee -a "$GITHUB_STEP_SUMMARY"
           done
+          last=$(jq -r '.files[] | select(.id == "dotnet") | .commit' last.json)
+          if [ "$last" = "$DOTNET_ID" ]; then echo "dotnet_reuse=true"; else echo "dotnet_reuse=false"; fi >> "$GITHUB_OUTPUT"
+
+  godot4-glue:
+    name: Godot 4 C# bindings
+    needs: plan
+    if: needs.plan.outputs.godot4_reuse != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.godot4_sha }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.scons_cache/
+          key: linux-editor-glue-${{ needs.plan.outputs.godot4_sha }}
+          restore-keys: linux-editor-glue-
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libx11-dev libxcursor-dev \
+            libxinerama-dev libgl1-mesa-dev libglu1-mesa-dev libasound2-dev libpulse-dev libudev-dev libxi-dev \
+            libxrandr-dev libwayland-dev libfontconfig1
+          python3 -m pip install --break-system-packages scons zstandard
+      - env:
+          SCONS_CACHE: ${{ github.workspace }}/.scons_cache/
+        run: bash misc/switch/generate_glue.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glue-godot4
+          path: bin/GodotSharp_switch/
+          if-no-files-found: error
+          retention-days: 3
 
   godot4:
     name: Godot 4
-    needs: plan
-    if: needs.plan.outputs.godot4_reuse != 'true'
+    needs: [plan, godot4-glue]
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:20260219 # see misc/switch/ci_build.sh
     timeout-minutes: 340
@@ -75,6 +116,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.godot4_sha }}
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@v4
+        with:
+          name: glue-godot4
+          path: bin/GodotSharp_switch
       - uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.scons_cache/
@@ -177,11 +222,16 @@ jobs:
           mkdir -p dist
           if [ "${{ needs.plan.outputs.godot4_reuse }}" = true ]; then gh release download -R "$GITHUB_REPOSITORY" -p godot4_loader.nro -D dist; fi
           if [ "${{ needs.plan.outputs.godot3_reuse }}" = true ]; then gh release download -R "$GITHUB_REPOSITORY" -p godot3_loader.nro -D dist; fi
+          if [ "${{ needs.plan.outputs.dotnet_reuse }}" = true ]; then gh release download -R "$GITHUB_REPOSITORY" -p dotnet.zip -D dist; fi
+      - name: .NET class library
+        if: needs.plan.outputs.dotnet_reuse != 'true'
+        run: bash misc/switch/make_dotnet.sh "${{ needs.plan.outputs.build }}" dist/dotnet.zip
       - name: version.json
         run: |
           python3 misc/switch/release_manifest.py --out dist/version.json \
             "godot4=dist/godot4_loader.nro@${{ needs.plan.outputs.godot4_sha }}" \
-            "godot3=dist/godot3_loader.nro@${{ needs.plan.outputs.godot3_sha }}"
+            "godot3=dist/godot3_loader.nro@${{ needs.plan.outputs.godot3_sha }}" \
+            "dotnet=dist/dotnet.zip@$DOTNET_ID"
       - uses: actions/upload-artifact@v4
         with:
           name: release-files
@@ -195,6 +245,7 @@ jobs:
           Godot runtimes for Nintendo Switch homebrew: $(jq -r '[.files[].version] | join(", ")' dist/version.json).
 
           engine-picker installs these for you (+ in the picker). By hand: copy the .nro files to \`sdmc:/switch/engines/\`.
+          C# games also need the contents of dotnet.zip in \`sdmc:/switch/godot4/dotnet/\`.
           NOTES
-          gh release create "$GITHUB_REF_NAME" dist/*.nro dist/version.json -R "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" dist/*.nro dist/dotnet.zip dist/version.json -R "$GITHUB_REPOSITORY" \
             --verify-tag --latest --title "$GITHUB_REF_NAME (build ${{ needs.plan.outputs.build }})" --notes-file notes.md

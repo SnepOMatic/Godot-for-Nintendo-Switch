@@ -6,11 +6,6 @@
 #include <stdint.h>
 #include <time.h>
 
-// mbedtls_hardware_poll() is now defined in core/crypto/crypto_core.cpp (upstream:
-// "mbedTLS: Always use Godot's OS as entropy source"), which calls
-// OS::get_entropy() -> OS_Switch::get_entropy() -> libnx randomGet(). Defining it
-// here as well is a duplicate symbol at link time.
-
 // MBEDTLS_PLATFORM_MS_TIME_ALT: monotonic milliseconds for TLS/DTLS timers.
 typedef int64_t mbedtls_ms_time_t;
 

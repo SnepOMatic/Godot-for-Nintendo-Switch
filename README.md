@@ -2,7 +2,7 @@
 
 # Godot 4 for Nintendo Switch
 
-Godot 4.7 as Nintendo Switch homebrew, with a native GPU renderer and C# support.
+Godot 4.8 as Nintendo Switch homebrew, with a native GPU renderer and C# support.
 
 [![Latest release](https://img.shields.io/github/v/release/SnepOMatic/godot?label=release)](https://github.com/SnepOMatic/godot/releases/latest)
 
@@ -35,7 +35,7 @@ To export your own game, use the normal Godot 4 editor: export for Android, Linu
 ## What it supports
 
 ### Games
-- **Godot 4 games** exported as a `.pck` (`--main-pack`), from Godot 4.0 up to 4.7.
+- **Godot 4 games** exported as a `.pck` (`--main-pack`), from Godot 4.0 up to 4.8.
 - **Android exports** (`.apk`), run as they are: the project is read straight from
   the APK.
 - **Desktop exports**: the picker extracts the `.pck` from a downloaded zip
@@ -43,7 +43,9 @@ To export your own game, use the normal Godot 4 editor: export for Android, Linu
 - **Browser (web) exports**: the picker downloads their `index.pck`.
 - **C# / .NET games** (`module_mono_enabled=yes`), through
   [mono-nx](https://github.com/exelix11/mono-nx)'s statically linked Mono runtime.
-  The .NET framework files go in `sdmc:/switch/godot4/dotnet/`.
+  They need the .NET class library in `sdmc:/switch/godot4/dotnet/`: install it from the
+  picker's Settings, or unpack `dotnet.zip` from a release there.
+  The runtime is .NET 9, so games built for .NET 10 (the default from Godot 4.8 on) may not start.
 - **[Voxel Tools](https://github.com/Zylann/godot_voxel)** is built in, for games that need that module.
 
 ### Rendering
@@ -156,20 +158,23 @@ The game starts with the native deko3d renderer. Useful extras inside `--args`:
 `--switch-clocks=boost` (faster clocks), `--switch-render-scale=0.75` (3D at
 75% resolution), or `--rendering-driver opengl3 --rendering-method
 gl_compatibility` instead of the deko3d flags for the OpenGL renderer. For a C#
-game add `--switch-dotnet` and put mono-nx's .NET files in
-`sdmc:/switch/godot4/dotnet/` (see [BUILD_SWITCH.md](BUILD_SWITCH.md)). Expect
+game add `--switch-dotnet` and unpack a release's `dotnet.zip` in
+`sdmc:/switch/godot4/dotnet/`. Expect
 the first run to stutter while shaders compile; logs are in
 `sdmc:/godot/logs/`.
 
 ## How to build?
 Read [BUILD_SWITCH.md](BUILD_SWITCH.md). In short, with devkitPro's devkitA64,
-libnx, deko3d and the switch portlibs installed:
+libnx, deko3d and the switch portlibs installed, and Python's `zstandard`:
 
 ```
 bash drivers/deko3d/uam_generate.sh        # once: uam's generated sources
 scons platform=switch target=template_release deko3d=yes \
       module_mono_enabled=yes mono_nx_root=../mono-nx
 ```
+
+For C# games, run `bash misc/switch/generate_glue.sh` before `scons`. It makes the
+`GodotSharp.dll` that goes into the `.nro` (needs the .NET 10 SDK, and builds the Linux editor).
 
 [`misc/switch/ci_build.sh`](misc/switch/ci_build.sh) is what GitHub Actions runs, with every library and Voxel Tools.
 

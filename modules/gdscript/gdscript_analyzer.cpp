@@ -3297,6 +3297,10 @@ const char *check_for_renamed_identifier(String identifier, GDScriptParser::Node
 }
 #endif // SUGGEST_GODOT4_RENAMES
 
+#ifdef __SWITCH__
+// devkitA64's GCC 15 crashes in its "sccopy" pass on this function; -Og leaves that pass out.
+__attribute__((optimize("Og")))
+#endif
 void GDScriptAnalyzer::reduce_call(GDScriptParser::CallNode *p_call, bool p_is_await, bool p_is_root) {
 	bool all_is_constant = true;
 	HashMap<int, GDScriptParser::ArrayNode *> arrays; // For array literal to potentially type when passing.

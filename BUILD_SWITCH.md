@@ -1,7 +1,7 @@
 # Building Godot for Nintendo Switch (homebrew)
 
 This document covers building the Switch port from a clean checkout.
-Branches: `4.7.x` (Godot 4.7 port).
+Branch: `4.8.0-unstable-switch` (Godot 4.8).
 
 ## Prerequisites
 
@@ -71,12 +71,20 @@ unzip mono-nx-sdk-linux-x64.zip -d ../mono-nx      # dotnet_runtime/artifacts + 
 Then build with `module_mono_enabled=yes mono_nx_root=../mono-nx`. The SDK
 only reliably links with the toolchain it was built with:
 `devkitpro/devkita64:20260219` for `rel-3` (the image mono-nx's Dockerfile
-pins). The .NET framework files the game needs at run time go in
-`sdmc:/switch/godot4/dotnet/` (mono-nx's `sd_files` release).
+pins).
+
+C# games also need two things at run time:
+
+- `GodotSharp.dll`, which has to match the engine. `bash misc/switch/generate_glue.sh`
+  makes it (in a normal Linux environment with the .NET 10 SDK: it builds the Linux editor),
+  and the Switch build then puts it in the `.nro`. Without it the engine looks for
+  `sdmc:/switch/godot4/dotnet/override/GodotSharp.dll`.
+- The .NET class library, in `sdmc:/switch/godot4/dotnet/`. It is `dotnet.zip` in the
+  releases, made by `misc/switch/make_dotnet.sh` from mono-nx's `sd_files.zip`.
 
 ## Other ways to build
 
-- **engine-picker** (due for release soon): its `build_engines.sh godot4`
+- **[engine-picker](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy)**: its `build_engines.sh godot4`
   builds this exact configuration in WSL (devkitPro installed natively) and
   copies the result to `dist/engines/godot4_loader.nro`.
 - **GitHub Actions**: every push builds the C# deko3d release template

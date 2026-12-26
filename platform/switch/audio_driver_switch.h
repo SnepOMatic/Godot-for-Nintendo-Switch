@@ -7,7 +7,7 @@
 
 #include "core/os/mutex.h"
 #include "core/os/thread.h"
-#include "servers/audio/audio_server.h"
+#include "servers/audio/audio_driver.h"
 #include "switch_wrapper.h"
 
 class AudioDriverSwitch : public AudioDriver {
