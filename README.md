@@ -1,13 +1,36 @@
-# Godot 4 for Switch
+<div align="center">
 
-A port of the Godot game engine (4.7.x) to the Nintendo Switch as homebrew, built
-on devkitPro / switchbrew's libraries. See [README-original.md](README-original.md)
-for Godot itself.
+# Godot 4 for Nintendo Switch
 
-The aim is to run existing Godot games — including ones exported for Android or
-desktop — on the console with little or no modification. It is normally used as
-`godot4_loader.nro`, launched by the [engine-picker](#the-engine-picker) (due for
-release soon) with a game's `.pck`.
+Godot 4.7 as Nintendo Switch homebrew, with a native GPU renderer and C# support.
+
+[![Latest release](https://img.shields.io/github/v/release/SnepOMatic/godot?label=release)](https://github.com/SnepOMatic/godot/releases/latest)
+
+[Play a game](#play-a-game) · [What it supports](#what-it-supports) · [Known limitations](#known-limitations) · [Building](#how-to-build)
+
+</div>
+
+---
+
+The aim is to run existing Godot games, including ones exported for Android or desktop, with little or no change. You
+normally start it from the [Switch Picker](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy), which lists your games
+and installs and updates this engine for you.
+
+This branch is Godot 4. For Godot 3 games, see the
+[Godot 3 branch](https://github.com/SnepOMatic/godot/tree/3.6.3-stable_switch); the picker chooses the right one by itself.
+[README-original.md](README-original.md) is about Godot itself.
+
+## Play a game
+
+1. Install the [Switch Picker](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy#install).
+2. In the picker, press <kbd>+</kbd> and install **Godot 4**.
+3. Copy the game's `.pck`, or its Android `.apk`, to `sdmc:/godot/` on the SD card.
+4. Choose it in the picker. The first run stutters while its shaders compile.
+
+To install the engine by hand, copy `godot4_loader.nro` from the
+[latest release](https://github.com/SnepOMatic/godot/releases/latest) to `sdmc:/switch/engines/`.
+
+To export your own game, use the normal Godot 4 editor: export for Android, Linux or Windows, or just a `.pck`.
 
 ## What it supports
 
@@ -15,21 +38,22 @@ release soon) with a game's `.pck`.
 - **Godot 4 games** exported as a `.pck` (`--main-pack`), from Godot 4.0 up to 4.7.
 - **Android exports** (`.apk`), run as they are: the project is read straight from
   the APK.
-- **Desktop exports**: the engine-picker extracts the `.pck` from a downloaded zip
+- **Desktop exports**: the picker extracts the `.pck` from a downloaded zip
   or from an executable with an embedded pack.
-- **Browser (web) exports**: the engine-picker downloads their `index.pck`.
+- **Browser (web) exports**: the picker downloads their `index.pck`.
 - **C# / .NET games** (`module_mono_enabled=yes`), through
   [mono-nx](https://github.com/exelix11/mono-nx)'s statically linked Mono runtime.
   The .NET framework files go in `sdmc:/switch/godot4/dotnet/`.
+- **[Voxel Tools](https://github.com/Zylann/godot_voxel)** is built in, for games that need that module.
 
 ### Rendering
 - **deko3d** (default): a native `RenderingDevice` backend on devkitPro's
   low-level GPU API, running Godot's **Mobile** renderer for 2D and 3D.
   Shaders go SPIR-V → GLSL (SPIRV-Cross) → DKSH (uam, compiled on the console).
 - **OpenGL 3 / Compatibility** (`--rendering-driver opengl3 --rendering-method
-  gl_compatibility`) over switch-mesa/nouveau. In the engine-picker, hold **L**
-  while launching a game to use it.
-- The engine-picker starts every game with the Mobile renderer, including projects
+  gl_compatibility`) over switch-mesa/nouveau. In the picker, hold **L**
+  while launching a game, or choose it in the settings.
+- The picker starts every game with the Mobile renderer, including projects
   set to Forward+.
 
 ### Shaders and caching
@@ -54,7 +78,7 @@ them from the cache.
   to keyboard keys (`--switch-keymap`).
 
 ### Performance options
-All are per game in the engine-picker's game settings, or as launch flags:
+Most are in the picker's settings for each game; all are launch flags:
 - **Boost clocks** (`--switch-clocks=boost`): performance-mode CPU/GPU clocks.
 - **3D render scale** (`--switch-render-scale=0.5…1.0`): 3D drawn at a lower
   resolution and upscaled; 2D/UI stays sharp.
@@ -92,43 +116,34 @@ All are per game in the engine-picker's game settings, or as launch flags:
   shaders that take uam a long time are saved to `sdmc:/godot/slow_shaders/`.
 
 ## Known limitations
-- The deko3d driver is still in development: some entry points are unimplemented
-  (e.g. timestamp queries) and it has not been tested with every renderer feature.
+- The deko3d driver is still in development, and hasn't been tested with every renderer feature.
 - 3D-heavy games can be slow on the Tegra X1; render scale and boost clocks help.
 - Shader compilation stutters on first runs (see above).
 - Only player 1 is supported.
 
 ## Releases
-No tagged releases yet. Every push builds the C# (Mono) Switch template on GitHub
-Actions ([`switch_builds.yml`](.github/workflows/switch_builds.yml)); the `.nro`
-is attached to the run as the `switch-template-release-mono` artifact (kept for 14
-days). Only the Switch is built; the upstream platform workflows are kept for
-merging but not run.
+Push a tag that ends in `-switch`. GitHub Actions builds the Godot 3 and Godot 4 engines from the heads of both
+branches and publishes them together ([`switch_release.yml`](.github/workflows/switch_release.yml)); the picker
+then offers them as an update. Every push also builds this engine, as a check
+([`switch_builds.yml`](.github/workflows/switch_builds.yml)). Only the Switch is built; the upstream platform
+workflows are kept for merging but not run.
 
-## The engine-picker
-_Due for release soon._
-
-`godot4_loader.nro` is normally started by the engine-picker homebrew, which lists
-the Godot 4, Godot 3 and Ren'Py games on the SD card (`sdmc:/godot/`,
-`sdmc:/renpy/`), passes the right flags and per-game settings, and can browse and
-download games from itch.io.
-
-## Quick start: run a game over nxlink
+## For developers: run a game over nxlink
 
 You need a Switch running homebrew (hbmenu), a PC on the same network with
 devkitPro's `nxlink` (devkitPro tools, or `/opt/devkitpro/tools/bin/nxlink` in
 WSL / the `devkitpro/devkita64` image), and:
 
-1. **The engine**: `switch_template_release.mono.nro` from the latest
-   [GitHub Actions](https://github.com/SnepOMatic/godot/actions) run (the `switch-template-release-mono`
-   artifact), or `bin/` after building it yourself.
+1. **The engine**: `godot4_loader.nro` from the
+   [latest release](https://github.com/SnepOMatic/godot/releases/latest), or
+   `bin/switch_template_release.mono.nro` after building it yourself.
 2. **A game**: copy its `.pck` (or Android `.apk`) to `sdmc:/godot/` on the SD
    card (over FTP, USB, or by taking the card out).
 3. **On the Switch**: open hbmenu and press **Y** to start the netloader.
 4. **On the PC**: send the engine with the game's path:
 
    ```
-   nxlink -a <switch-ip> -s switch_template_release.mono.nro \
+   nxlink -a <switch-ip> -s godot4_loader.nro \
      --args '--main-pack "sdmc:/godot/My Game.pck" --rendering-driver deko3d --rendering-method mobile'
    ```
 
@@ -146,17 +161,6 @@ game add `--switch-dotnet` and put mono-nx's .NET files in
 the first run to stutter while shaders compile; logs are in
 `sdmc:/godot/logs/`.
 
-To keep the engine on the console instead, copy the `.nro` to `sdmc:/switch/`
-and launch it from hbmenu; without arguments it only runs a game fused into the
-`.nro` (`romfs:/game.pck`), so for loose `.pck` files use nxlink as above, or the engine-picker (due for release
-soon), which lists your games and launches them with the right settings.
-
-## How do I export my game?
-Export it from a normal Godot 4 editor for Android, Linux or Windows (or as a plain
-`.pck`) and copy the `.pck` / `.apk` to `sdmc:/godot/`. Sending the `.nro` with
-nxlink (`-a <switch ip>`, with `--args` for the flags above) shows the console
-output on your PC.
-
 ## How to build?
 Read [BUILD_SWITCH.md](BUILD_SWITCH.md). In short, with devkitPro's devkitA64,
 libnx, deko3d and the switch portlibs installed:
@@ -167,19 +171,19 @@ scons platform=switch target=template_release deko3d=yes \
       module_mono_enabled=yes mono_nx_root=../mono-nx
 ```
 
+[`misc/switch/ci_build.sh`](misc/switch/ci_build.sh) is what GitHub Actions runs, with every library and Voxel Tools.
+
 For C#, `mono_nx_root` points at a clone of
 [exelix11/mono-nx](https://github.com/exelix11/mono-nx) with its prebuilt SDK
 (`mono-nx-sdk-linux-x64.zip` from its releases) extracted in the clone's root. Use
 the devkitPro toolchain the SDK was built with (`devkitpro/devkita64:20260219` for
 `rel-3`). Leave out `module_mono_enabled` for a build without C#.
 
-## How can I get help?
-For this version: make an issue on this repo.
+## Help
+[Open an issue](https://github.com/SnepOMatic/godot/issues) with the game's name and, if they exist, the newest file in
+`sdmc:/godot/logs/` and `sdmc:/godot/crash_godot4.txt`.
 
-Or join the [Discord](https://discordapp.com/invite/yUC3rUk) for better supported
-Godot builds!
-
-# Credits
+## Credits
 * **The Godot Engine contributors**, for Godot itself.
 * **Stary2001**, whose [Switch port](https://github.com/Stary2001/godot) this is
   based on — the heavy lifting!
@@ -200,3 +204,6 @@ Godot builds!
   dynamic resolution control law.
 * **cpasjuste**, for help with development.
 * **fhidalgosola / utnad**, for their port and help with development.
+
+This is a personal, unofficial project. It isn't affiliated with the Godot Foundation or Nintendo, and comes without
+any warranty.
