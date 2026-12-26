@@ -147,6 +147,13 @@ void RasterizerCanvasDeko3d::ensure_target() {
 		image = &t->image;
 		current_rt->used_in_frame = true;
 	} else {
+		if (!ctx->has_screen() && !clear_pending) {
+			// First use of the screen in this frame. A game with another aspect ratio
+			// doesn't cover all of it, and whatever was in that memory showed up in the
+			// black bars.
+			clear_pending = true;
+			clear_color = Color(0, 0, 0, 1);
+		}
 		image = &ctx->acquire_screen();
 	}
 

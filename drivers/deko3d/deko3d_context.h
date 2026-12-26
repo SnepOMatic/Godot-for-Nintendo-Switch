@@ -164,6 +164,7 @@ public:
 	// --- Swapchain ---
 	// Acquires (once per frame) and returns the image to render the final output into.
 	dk::Image &acquire_screen();
+	bool has_screen() const { return swap_slot >= 0; } // Acquired in this frame.
 
 	// --- Uploads (batched) ---
 	// Records a copy into the upload batch. Data is copied to staging right away,
