@@ -478,6 +478,10 @@ int main(int argc, char *argv[]) {
 			line += String(" ") + String::utf8(argv[i]);
 		}
 		print_line("Switch: launch arguments:" + line);
+		const String patch_report = OS::get_singleton()->get_environment("GODOT_SWITCH_PATCH_REPORT").strip_edges();
+		if (!patch_report.is_empty()) {
+			print_line(patch_report);
+		}
 		print_line(vformat("Switch: module base 0x%x (crash offsets: sdmc:/godot/crash_godot4.txt)", (int64_t)switch_module_base()));
 	}
 	// (The log file flushes errors at once and other lines every 250 ms, see

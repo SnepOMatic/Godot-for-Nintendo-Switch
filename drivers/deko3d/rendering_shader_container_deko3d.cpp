@@ -66,7 +66,7 @@ RenderingShaderContainerFormatDeko3d::ShaderLanguageVersion RenderingShaderConta
 	return SHADER_LANGUAGE_VULKAN_VERSION_1_1;
 }
 
-RenderingShaderContainerFormatDeko3d::ShaderSpirvVersion RenderingShaderContainerFormatDeko3d::get_shader_spirv_version() const {
+RenderingShaderContainerFormatDeko3d::ShaderSpirvVersion RenderingShaderContainerFormatDeko3d::get_shader_spirv_version(ShaderStage p_stage) const {
 	return SHADER_SPIRV_VERSION_1_4; // Same as the Vulkan driver (host bake input).
 }
 

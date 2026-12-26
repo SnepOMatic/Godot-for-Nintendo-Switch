@@ -56,3 +56,16 @@ env.Command(
     + "/tools/bin/elf2nro $SOURCE $TARGET --icon=platform/switch/icon.jpg --nacp=platform/switch/nacp_default.nacp --romfsdir=platform/switch/romfs",
 )
 env.Depends(target=nro, dependency="nacp_default.nacp")
+
+if env.get("module_mono_enabled", False):
+    # GodotSharp.dll must match the engine's API, so it ships inside the NRO.
+    # misc/switch/generate_glue.sh makes it; without it the engine looks on the SD card.
+    from SCons.Script import Copy, File
+
+    if os.path.isfile(File("#bin/GodotSharp_switch/GodotSharp.dll").abspath):
+        sharp = env.Command(
+            "#platform/switch/romfs/dotnet/GodotSharp.dll", "#bin/GodotSharp_switch/GodotSharp.dll", Copy("$TARGET", "$SOURCE")
+        )
+        env.Depends(target=nro, dependency=sharp)
+    else:
+        print("Switch: no bin/GodotSharp_switch/GodotSharp.dll (misc/switch/generate_glue.sh): C# games need it on the SD card.")

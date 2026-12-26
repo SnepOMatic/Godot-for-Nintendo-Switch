@@ -32,7 +32,7 @@
 
 #ifdef DEKO3D_SHADER_BAKER
 
-#include "editor/export/shader_baker_export_plugin.h"
+#include "editor/export/shader_baker/shader_baker_export_plugin.h"
 
 class ShaderBakerExportPluginPlatformDeko3d : public ShaderBakerExportPluginPlatform {
 	GDCLASS(ShaderBakerExportPluginPlatformDeko3d, ShaderBakerExportPluginPlatform);

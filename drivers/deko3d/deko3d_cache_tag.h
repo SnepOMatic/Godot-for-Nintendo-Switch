@@ -40,5 +40,7 @@
 // DEKO3D_SPEC_TAG: part of every spec-variant (.dkspec) key, see deko3d_spec.h.
 // Older values: uam6 (before the Ounce2NX uam fixes); spec2: SSBO bounds checks;
 // spec3: scheduler etc. by default; spec4: dead uint loops removed.
-#define DEKO3D_COMPILER_TAG "uam7" // uam fixes from Ounce2NX (negative multiplies, NaN compares, dropped blocks, spill ordering).
+// uam7g48: same compiler, but Godot 4.8 changed the shader container's layout, so files from
+// 4.7 can't be read.
+#define DEKO3D_COMPILER_TAG "uam7g48" // uam7: uam fixes from Ounce2NX (negative multiplies, NaN compares, dropped blocks, spill ordering).
 #define DEKO3D_SPEC_TAG "spec5" // The same uam fixes.

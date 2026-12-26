@@ -21,9 +21,12 @@
 /* SD card layout (from mono-nx's sd_files + our build):                  */
 /*   sdmc:/switch/godot4/dotnet/framework/  System.Private.CoreLib.dll and */
 /*                                          the rest of the .NET 9 BCL     */
-/*   sdmc:/switch/godot4/dotnet/override/   GodotSharp.dll built for this  */
-/*                                          engine version (replaces the   */
-/*                                          game's copy)                   */
+/*   romfs:/dotnet/GodotSharp.dll           built for this engine version  */
+/*                                          (replaces the game's copy);    */
+/*                                          packed into the NRO, see       */
+/*                                          misc/switch/generate_glue.sh   */
+/*   sdmc:/switch/godot4/dotnet/override/   the same, only used by builds  */
+/*                                          that don't have it in romfs    */
 /*   sdmc:/switch/godot4/dotnet/etc/icudt77l.dat   ICU data (optional:     */
 /*                                          without it, invariant culture) */
 /**************************************************************************/
@@ -237,6 +240,10 @@ String switch_dotnet_find_assembly(const String &p_file_name) {
 	// Our GodotSharp.dll must win over the game's (it has to match the engine's
 	// interop table); the class library must match the runtime, not whatever
 	// .NET version the game was published with.
+	const String packed = "romfs:/dotnet/" + p_file_name;
+	if (_file_exists(packed.utf8().get_data())) {
+		return packed;
+	}
 	const char *const dirs[] = { "override/", "framework/" };
 	for (const char *dir : dirs) {
 		const String path = String(SWITCH_DOTNET_DIR) + dir + p_file_name;
