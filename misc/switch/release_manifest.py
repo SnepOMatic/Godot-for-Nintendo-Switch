@@ -4,7 +4,8 @@
     release_manifest.py --out dist/version.json godot4=dist/godot4_loader.nro@<commit> ...
 
 Version and build number come from the .nro itself (its NACP display version,
-"4.7.3-b101"), which is also what the picker compares on the Switch.
+"4.7.3-b101"), which is also what the picker compares on the Switch. For a .zip they
+come from the version.txt in it.
 """
 import argparse
 import hashlib
@@ -13,6 +14,7 @@ import os
 import re
 import struct
 import sys
+import zipfile
 
 
 def nacp_version(data, name):
@@ -32,13 +34,17 @@ args = ap.parse_args()
 
 files = []
 for spec in args.files:
-    m = re.fullmatch(r"(\w+)=(.+)@([0-9a-f]*)", spec)
+    m = re.fullmatch(r"(\w+)=(.+)@([\w.-]*)", spec)
     if not m:
         sys.exit("bad argument: " + spec)
     ident, path, commit = m.groups()
     with open(path, "rb") as f:
         data = f.read()
-    version = nacp_version(data, path)
+    if path.endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            version = z.read("version.txt").decode().strip()
+    else:
+        version = nacp_version(data, path)
     build = re.search(r"-b(\d+)$", version)
     if not build:
         sys.exit("%s: version %r has no build number (SWITCH_BUILD_NUMBER not set?)" % (path, version))

@@ -37,8 +37,9 @@ To export your own game, use the normal Godot 3 editor: export a `.pck`, or an A
 - **deko3d** (default): a native renderer for the console's GPU. Shaders are compiled on the console and kept in
   `sdmc:/godot/shadercache/`, so the first run of a game stutters and later ones don't.
 - **OpenGL (GLES3)**: hold <kbd>L</kbd> while launching in the picker, or choose it in the picker's settings.
-- **C# games**, through [mono-nx](https://github.com/exelix11/mono-nx). They need the .NET 9 class library in
-  `sdmc:/switch/godot4/dotnet/framework/`, which Godot 4 shares.
+- **C# games**, through [mono-nx](https://github.com/exelix11/mono-nx). They need the .NET class library in
+  `sdmc:/switch/godot4/dotnet/`, which Godot 4 shares: install it from the picker's Settings, or unpack `dotnet.zip`
+  from a release there.
 - **Controllers**, with buttons by label (Switch A is Godot's A) or by position.
 - **Touch**: a tap is a left click, and <kbd>ZL</kbd> + tap a right click.
 - **Keyboard-only games**: a keymap next to the game (`<game>.pck.keymap`) turns buttons into keys. The picker can make one.
