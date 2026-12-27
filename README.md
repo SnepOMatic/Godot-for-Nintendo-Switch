@@ -4,7 +4,7 @@
 
 Godot 3.6.3 as Nintendo Switch homebrew, with a native GPU renderer and C# support.
 
-[![Latest release](https://img.shields.io/github/v/release/SnepOMatic/godot?label=release)](https://github.com/SnepOMatic/godot/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/SnepOMatic/Godot-for-Nintendo-Switch?label=release)](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/releases/latest)
 
 [Play a game](#play-a-game) · [What works](#what-works) · [Troubleshooting](#troubleshooting) · [Building](#building)
 
@@ -17,7 +17,7 @@ The aim is to run existing Godot 3 games, including Android builds, with little 
 updates this engine for you.
 
 This branch is Godot 3. For Godot 4 games, see the
-[Godot 4 branch](https://github.com/SnepOMatic/godot/tree/4.7.2-unstable-switch); the picker chooses the right one by itself.
+[Godot 4 branch](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/tree/4.7.2-unstable-switch); the picker chooses the right one by itself.
 [README-original.md](README-original.md) is about Godot itself.
 
 ## Play a game
@@ -28,7 +28,7 @@ This branch is Godot 3. For Godot 4 games, see the
 4. Choose it in the picker.
 
 To install the engine by hand, copy `godot3_loader.nro` from the
-[latest release](https://github.com/SnepOMatic/godot/releases/latest) to `sdmc:/switch/engines/`.
+[latest release](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/releases/latest) to `sdmc:/switch/engines/`.
 
 To export your own game, use the normal Godot 3 editor: export a `.pck`, or an Android build.
 
@@ -61,7 +61,7 @@ The picker sets these for you. For your own launchers and nxlink:
 
 ## Troubleshooting
 
-[Open an issue](https://github.com/SnepOMatic/godot/issues) with the game's name and, if they exist, the newest file in
+[Open an issue](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/issues) with the game's name and, if they exist, the newest file in
 `sdmc:/godot/logs/`, `sdmc:/godot/crash_godot3.txt` and `sdmc:/godot/hang_godot3.txt`.
 
 ## Building
