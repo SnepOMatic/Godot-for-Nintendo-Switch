@@ -242,6 +242,40 @@ void DisplayServerSwitch::_process_touch() {
 
 	Input *input = Input::get_singleton();
 
+	int touch_index[16];
+	uint32_t used = 0;
+	state.count = CLAMP(state.count, 0, 16);
+	for (s32 i = 0; i < state.count; i++) {
+		touch_index[i] = -1;
+		for (s32 j = 0; j < last_touch_state.count; j++) {
+			if (last_touch_state.touches[j].finger_id == state.touches[i].finger_id) {
+				touch_index[i] = last_touch_index[j];
+				used |= 1u << touch_index[i];
+				break;
+			}
+		}
+	}
+
+	// Releases, first: a new finger may get the same index.
+	for (s32 j = 0; j < last_touch_state.count; j++) {
+		const HidTouchState &old_touch = last_touch_state.touches[j];
+		bool still_down = false;
+		for (s32 i = 0; i < state.count; i++) {
+			if (state.touches[i].finger_id == old_touch.finger_id) {
+				still_down = true;
+				break;
+			}
+		}
+		if (!still_down) {
+			Ref<InputEventScreenTouch> ev;
+			ev.instantiate();
+			ev->set_index(last_touch_index[j]);
+			ev->set_position(Vector2(old_touch.x, old_touch.y));
+			ev->set_pressed(false);
+			input->parse_input_event(ev);
+		}
+	}
+
 	// Presses and drags.
 	for (s32 i = 0; i < state.count; i++) {
 		const HidTouchState &touch = state.touches[i];
@@ -258,43 +292,32 @@ void DisplayServerSwitch::_process_touch() {
 		}
 
 		if (!was_down) {
+			touch_index[i] = 0;
+			while (used & (1u << touch_index[i])) {
+				touch_index[i]++;
+			}
+			used |= 1u << touch_index[i];
 			Ref<InputEventScreenTouch> ev;
 			ev.instantiate();
-			ev->set_index(touch.finger_id);
+			ev->set_index(touch_index[i]);
 			ev->set_position(pos);
 			ev->set_pressed(true);
 			input->parse_input_event(ev);
 		} else if (old_pos != pos) {
 			Ref<InputEventScreenDrag> ev;
 			ev.instantiate();
-			ev->set_index(touch.finger_id);
+			ev->set_index(touch_index[i]);
 			ev->set_position(pos);
 			ev->set_relative(pos - old_pos);
-			input->parse_input_event(ev);
-		}
-	}
-
-	// Releases.
-	for (s32 j = 0; j < last_touch_state.count; j++) {
-		const HidTouchState &old_touch = last_touch_state.touches[j];
-		bool still_down = false;
-		for (s32 i = 0; i < state.count; i++) {
-			if (state.touches[i].finger_id == old_touch.finger_id) {
-				still_down = true;
-				break;
-			}
-		}
-		if (!still_down) {
-			Ref<InputEventScreenTouch> ev;
-			ev.instantiate();
-			ev->set_index(old_touch.finger_id);
-			ev->set_position(Vector2(old_touch.x, old_touch.y));
-			ev->set_pressed(false);
+			ev->set_relative_screen_position(pos - old_pos);
 			input->parse_input_event(ev);
 		}
 	}
 
 	last_touch_state = state;
+	for (s32 i = 0; i < state.count; i++) {
+		last_touch_index[i] = touch_index[i];
+	}
 }
 
 Point2i DisplayServerSwitch::mouse_get_position() const {

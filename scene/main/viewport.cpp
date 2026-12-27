@@ -3583,6 +3583,72 @@ void Viewport::push_input(RequiredParam<InputEvent> p_event, bool p_local_coords
 	event_count++;
 }
 
+#ifdef HORIZON_ENABLED
+// [Switch fork] Since 4.8, buttons, scroll containers, popup menus etc. ignore the mouse
+// events Godot makes from touches, and expect the touch itself. Games made with older
+// versions may pass only mouse events on to a SubViewport (a menu on a 3D panel, say),
+// which then doesn't react to touch at all. For those, send the touch along.
+void Viewport::push_input_from_script(RequiredParam<InputEvent> p_event, bool p_local_coords) {
+	EXTRACT_PARAM_OR_FAIL(event, p_event);
+	const Ref<InputEvent> ev = event;
+	push_input(ev, p_local_coords);
+
+	static int made_before_4_8 = -1;
+	if (made_before_4_8 < 0) {
+		made_before_4_8 = 0;
+		const PackedStringArray features = GLOBAL_GET("application/config/features");
+		for (const String &feature : features) {
+			if (feature.begins_with("4.") && feature.get_slicec('.', 1).is_valid_int() && feature.get_slicec('.', 1).to_int() < 8) {
+				made_before_4_8 = 1;
+			}
+		}
+	}
+
+	if (Object::cast_to<InputEventScreenTouch>(*ev) || Object::cast_to<InputEventScreenDrag>(*ev)) {
+		script_sends_touch = true;
+		return;
+	}
+	if (!made_before_4_8 || script_sends_touch || ev->get_device() != InputEvent::DEVICE_ID_EMULATION || !is_inside_tree()) {
+		return;
+	}
+
+	Ref<InputEventMouseButton> mb = ev;
+	if (mb.is_valid() && mb->get_button_index() == MouseButton::LEFT) {
+		Ref<InputEventScreenTouch> touch;
+		if (mb->is_pressed() && script_touch_down) {
+			// The finger was lifted outside the panel: the game never passed that on.
+			touch.instantiate();
+			touch->set_position(mb->get_position());
+			touch->set_canceled(true);
+			push_input(touch, p_local_coords);
+		}
+		if (!is_inside_tree() || (!mb->is_pressed() && !script_touch_down)) {
+			return;
+		}
+		script_touch_down = mb->is_pressed();
+		touch.instantiate();
+		touch->set_position(mb->get_position());
+		touch->set_pressed(mb->is_pressed());
+		touch->set_canceled(mb->is_canceled());
+		touch->set_double_tap(mb->is_double_click());
+		push_input(touch, p_local_coords);
+		return;
+	}
+
+	Ref<InputEventMouseMotion> mm = ev;
+	if (mm.is_valid() && script_touch_down) {
+		Ref<InputEventScreenDrag> drag;
+		drag.instantiate();
+		drag->set_position(mm->get_position());
+		drag->set_relative(mm->get_relative());
+		drag->set_relative_screen_position(mm->get_relative_screen_position());
+		drag->set_velocity(mm->get_velocity());
+		drag->set_screen_velocity(mm->get_screen_velocity());
+		push_input(drag, p_local_coords);
+	}
+}
+#endif // HORIZON_ENABLED
+
 #ifndef DISABLE_DEPRECATED
 void Viewport::push_unhandled_input(RequiredParam<InputEvent> p_event, bool p_local_coords) {
 	ERR_MAIN_THREAD_GUARD;
@@ -5260,7 +5326,11 @@ void Viewport::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_viewport_rid"), &Viewport::get_viewport_rid);
 	ClassDB::bind_method(D_METHOD("push_text_input", "text"), &Viewport::push_text_input);
+#ifdef HORIZON_ENABLED
+	ClassDB::bind_method(D_METHOD("push_input", "event", "in_local_coords"), &Viewport::push_input_from_script, DEFVAL(false));
+#else
 	ClassDB::bind_method(D_METHOD("push_input", "event", "in_local_coords"), &Viewport::push_input, DEFVAL(false));
+#endif
 #ifndef DISABLE_DEPRECATED
 	ClassDB::bind_method(D_METHOD("push_unhandled_input", "event", "in_local_coords"), &Viewport::push_unhandled_input, DEFVAL(false));
 #endif // DISABLE_DEPRECATED

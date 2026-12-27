@@ -43,6 +43,9 @@ class DisplayServerSwitch : public DisplayServer {
 	Callable window_event_callback;
 
 	HidTouchScreenState last_touch_state = {};
+	// Index each finger of last_touch_state has in Godot's events: the lowest free one, as on
+	// other platforms (games look for index 0; HID's finger ids needn't start there).
+	int last_touch_index[16] = {};
 
 	static Vector<String> get_rendering_drivers_func();
 	static DisplayServer *create_func(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error);
