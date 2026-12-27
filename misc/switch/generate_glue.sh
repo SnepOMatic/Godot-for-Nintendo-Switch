@@ -28,6 +28,8 @@ EDITOR_BIN=$(ls -t bin/godot.linuxbsd.editor*.mono | head -1)
 echo "== generating the C# sources with $EDITOR_BIN"
 "$EDITOR_BIN" --headless --generate-mono-glue modules/mono/glue
 echo "== building GodotSharp.dll"
+# modules/mono/SdkPackageVersions.props (not in git), which the project needs.
+python3 -c 'import sys; sys.path.insert(0, "modules/mono/build_scripts"); import build_assemblies as b; b.generate_sdk_package_versions()'
 rm -rf "$OUT"
 mkdir -p "$OUT"
 "$DOTNET" build modules/mono/glue/GodotSharp/GodotSharp/GodotSharp.csproj -c Release -p:GodotSwitchRuntime=$RUNTIME

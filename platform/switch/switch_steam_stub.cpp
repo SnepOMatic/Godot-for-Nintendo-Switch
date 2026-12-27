@@ -9,14 +9,9 @@
 // Engine.has_singleton("Steam") cope with that; games that call Steam.* directly
 // hit script errors. With this opt-in stub, "Steam" exists.
 //
-// The stub does three things:
-//   1. Provides a "Steam" singleton so the game doesn't skip Steam entirely.
-//   2. Returns status 0 (OK) from steamInitEx() so the game proceeds.
-//   3. Returns a non-zero fake Steam ID so the game doesn't bail out.
-//
-// All ownership decisions are handled by the game's patch pack.
-// The stub's ownership/subscription methods all
-// return neutral/false values — the patch pack decides what is owned.
+// It answers like GodotSteam does on a PC where Steam isn't running: initialising fails
+// with "no Steam client", there is no user, and nothing is owned. A game that handles
+// that case carries on without Steam.
 //
 // Every Steam function a game calls is logged once ("Switch Steam stub: ..."),
 // so a game's log shows which calls it makes. Calls this stub doesn't define
@@ -61,8 +56,8 @@ public:
 	Dictionary steamInitEx(const Variant &, const Variant &, const Variant &) {
 		_note("steamInitEx");
 		Dictionary d;
-		d["status"] = STEAM_API_INIT_RESULT_OK;
-		d["verbal"] = "Steam initialized (stub: simulating full game).";
+		d["status"] = STEAM_API_INIT_RESULT_NO_STEAM_CLIENT;
+		d["verbal"] = "Steam isn't running (there is no Steam on the Switch).";
 		return d;
 	}
 	bool restartAppIfNecessary(const Variant &) {
@@ -72,11 +67,10 @@ public:
 	void run_callbacks() {} // Called every frame: not logged.
 	void steamShutdown() { _note("steamShutdown"); }
 
-	// Presence, ownership, user: all neutral.
-	// The game's patch pack handles ownership decisions.
+	// Presence, ownership, user: none.
 	bool isSteamRunning() {
 		_note("isSteamRunning");
-		return true;
+		return false;
 	}
 	bool loggedOn() {
 		_note("loggedOn");

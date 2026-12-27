@@ -4,7 +4,7 @@
 
 Godot 4.8 as Nintendo Switch homebrew, with a native GPU renderer and C# support.
 
-[![Latest release](https://img.shields.io/github/v/release/SnepOMatic/godot?label=release)](https://github.com/SnepOMatic/godot/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/SnepOMatic/Godot-for-Nintendo-Switch?label=release)](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/releases/latest)
 
 [Play a game](#play-a-game) · [What it supports](#what-it-supports) · [Known limitations](#known-limitations) · [Building](#how-to-build)
 
@@ -17,7 +17,7 @@ normally start it from the [Switch Picker](https://github.com/SnepOMatic/Switch-
 and installs and updates this engine for you.
 
 This branch is Godot 4. For Godot 3 games, see the
-[Godot 3 branch](https://github.com/SnepOMatic/godot/tree/3.6.3-stable_switch); the picker chooses the right one by itself.
+[Godot 3 branch](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/tree/3.6.3-stable_switch); the picker chooses the right one by itself.
 [README-original.md](README-original.md) is about Godot itself.
 
 ## Play a game
@@ -28,7 +28,7 @@ This branch is Godot 4. For Godot 3 games, see the
 4. Choose it in the picker. The first run stutters while its shaders compile.
 
 To install the engine by hand, copy `godot4_loader.nro` from the
-[latest release](https://github.com/SnepOMatic/godot/releases/latest) to `sdmc:/switch/engines/`.
+[latest release](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/releases/latest) to `sdmc:/switch/engines/`.
 
 To export your own game, use the normal Godot 4 editor: export for Android, Linux or Windows, or just a `.pck`.
 
@@ -137,7 +137,7 @@ devkitPro's `nxlink` (devkitPro tools, or `/opt/devkitpro/tools/bin/nxlink` in
 WSL / the `devkitpro/devkita64` image), and:
 
 1. **The engine**: `godot4_loader.nro` from the
-   [latest release](https://github.com/SnepOMatic/godot/releases/latest), or
+   [latest release](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/releases/latest), or
    `bin/switch_template_release.mono.nro` after building it yourself.
 2. **A game**: copy its `.pck` (or Android `.apk`) to `sdmc:/godot/` on the SD
    card (over FTP, USB, or by taking the card out).
@@ -185,7 +185,7 @@ the devkitPro toolchain the SDK was built with (`devkitpro/devkita64:20260219` f
 `rel-3`). Leave out `module_mono_enabled` for a build without C#.
 
 ## Help
-[Open an issue](https://github.com/SnepOMatic/godot/issues) with the game's name and, if they exist, the newest file in
+[Open an issue](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/issues) with the game's name and, if they exist, the newest file in
 `sdmc:/godot/logs/` and `sdmc:/godot/crash_godot4.txt`.
 
 ## Credits
