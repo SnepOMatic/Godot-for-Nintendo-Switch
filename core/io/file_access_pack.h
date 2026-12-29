@@ -100,6 +100,7 @@ private:
 
 	static PackedData *singleton;
 	bool disabled;
+	int engine_minor = -1;
 
 	void _free_packed_dirs(PackedDir *p_dir);
 
@@ -111,6 +112,10 @@ public:
 	_FORCE_INLINE_ bool is_disabled() const { return disabled; }
 
 	static PackedData *get_singleton() { return singleton; }
+
+	// Godot 3.x that exported the game (the first pack loaded), -1 if unknown.
+	int get_engine_minor() const { return engine_minor; }
+	void set_engine_minor(int p_minor) { engine_minor = p_minor; }
 	Error add_pack(const String &p_path, bool p_replace_files, uint64_t p_offset);
 
 	_FORCE_INLINE_ FileAccess *try_open_path(const String &p_path);

@@ -258,6 +258,11 @@ bool PackedSourcePCK::try_open_pack(const String &p_path, bool p_replace_files, 
 		ERR_FAIL_V_MSG(false, "Pack created with a newer version of the engine: " + itos(ver_major) + "." + itos(ver_minor) + ".");
 	}
 
+	if (ver_major == 3 && PackedData::get_singleton()->get_engine_minor() < 0) {
+		PackedData::get_singleton()->set_engine_minor(ver_minor);
+		print_line("Game exported with Godot 3." + itos(ver_minor) + ": " + p_path);
+	}
+
 	for (int i = 0; i < 16; i++) {
 		//reserved
 		f->get_32();

@@ -36,6 +36,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "core/io/resource_loader.h"
 #include "main/main.h"
 #include "switch_keymap.h"
 #include "os_switch.h"
@@ -339,6 +340,9 @@ int main(int argc, char *argv[]) {
 	}
 
 	switch_profile_begin(); // After Main::setup (script languages exist), before autoloads load.
+	// As on the web, whose games we also run: a scene loads without its missing files (web
+	// demos often leave out the full game's) instead of not at all.
+	ResourceLoader::set_abort_on_missing_resources(false);
 	if (Main::start()) {
 		os.run(); // it is actually the OS that decides how to run
 	}

@@ -30,6 +30,7 @@
 
 #include "gdscript_tokenizer.h"
 
+#include "core/io/file_access_pack.h"
 #include "core/io/marshalls.h"
 #include "core/map.h"
 #include "core/print_string.h"
@@ -1211,6 +1212,80 @@ void GDScriptTokenizerText::advance(int p_amount) {
 
 #define BYTECODE_VERSION 13
 
+// Compiled scripts store tokens and built-in functions as their numbers in the enums, and
+// later 3.x versions added entries in the middle. These turn the numbers of Godot 3.0 and
+// 3.1 into the current ones. The lists are the entries added since, in ascending order.
+
+static uint32_t _shift_past_added(uint32_t p_index, const int *p_added, int p_count) {
+	for (int i = 0; i < p_count; i++) {
+		if (p_index >= (uint32_t)p_added[i]) {
+			p_index++;
+		}
+	}
+	return p_index;
+}
+
+static uint32_t _upgrade_token_3_0(uint32_t p_token) {
+	// 3.0 also had the unused "do", "switch" and "case": for, do, while, switch, case, break.
+	const uint32_t first = GDScriptTokenizer::TK_CF_FOR + 1;
+	if (p_token >= first) {
+		switch (p_token - first) {
+			case 0:
+			case 2:
+			case 3:
+				return GDScriptTokenizer::TK_ERROR;
+			case 1:
+				p_token = GDScriptTokenizer::TK_CF_WHILE;
+				break;
+			default:
+				p_token -= 3;
+		}
+	}
+	static const int added[] = {
+		GDScriptTokenizer::TK_PR_CLASS_NAME,
+		GDScriptTokenizer::TK_PR_AS,
+		GDScriptTokenizer::TK_PR_VOID,
+		GDScriptTokenizer::TK_PR_PUPPET,
+		GDScriptTokenizer::TK_PR_REMOTESYNC,
+		GDScriptTokenizer::TK_PR_MASTERSYNC,
+		GDScriptTokenizer::TK_PR_PUPPETSYNC,
+		GDScriptTokenizer::TK_FORWARD_ARROW,
+	};
+	return _shift_past_added(p_token, added, sizeof(added) / sizeof(added[0]));
+}
+
+static uint32_t _upgrade_function_3_0(uint32_t p_function) {
+	static const int added[] = {
+		GDScriptFunctions::MATH_POSMOD,
+		GDScriptFunctions::MATH_ISEQUALAPPROX,
+		GDScriptFunctions::MATH_ISZEROAPPROX,
+		GDScriptFunctions::MATH_STEP_DECIMALS,
+		GDScriptFunctions::MATH_LERP_ANGLE,
+		GDScriptFunctions::MATH_SMOOTHSTEP,
+		GDScriptFunctions::MATH_MOVE_TOWARD,
+		GDScriptFunctions::TEXT_ORD,
+		GDScriptFunctions::TEXT_PRINT_DEBUG,
+		GDScriptFunctions::PUSH_ERROR,
+		GDScriptFunctions::PUSH_WARNING,
+		GDScriptFunctions::GET_STACK,
+	};
+	return _shift_past_added(p_function, added, sizeof(added) / sizeof(added[0]));
+}
+
+// 3.1.1 and 3.1.2. (3.1.0 had no smoothstep() yet, but its packs can't be told apart.)
+static uint32_t _upgrade_function_3_1(uint32_t p_function) {
+	static const int added[] = {
+		GDScriptFunctions::MATH_POSMOD,
+		GDScriptFunctions::MATH_ISEQUALAPPROX,
+		GDScriptFunctions::MATH_ISZEROAPPROX,
+		GDScriptFunctions::MATH_STEP_DECIMALS,
+		GDScriptFunctions::MATH_LERP_ANGLE,
+		GDScriptFunctions::MATH_MOVE_TOWARD,
+		GDScriptFunctions::TEXT_ORD,
+	};
+	return _shift_past_added(p_function, added, sizeof(added) / sizeof(added[0]));
+}
+
 Error GDScriptTokenizerBuffer::set_code_buffer(const Vector<uint8_t> &p_buffer) {
 	const uint8_t *buf = p_buffer.ptr();
 	int total_len = p_buffer.size();
@@ -1286,6 +1361,23 @@ Error GDScriptTokenizerBuffer::set_code_buffer(const Vector<uint8_t> &p_buffer) 
 			tokens.write[i] = *b;
 			b += 1;
 			total_len--;
+		}
+	}
+
+	const bool from_3_0 = version == 12;
+	const bool from_3_1 = version == 13 && PackedData::get_singleton() && PackedData::get_singleton()->get_engine_minor() == 1;
+	if (from_3_0 || from_3_1) {
+		uint32_t *w = tokens.ptrw();
+		for (int i = 0; i < token_count; i++) {
+			uint32_t type = w[i] & TOKEN_MASK;
+			uint32_t value = w[i] >> TOKEN_BITS;
+			if (type == TK_BUILT_IN_FUNC) {
+				value = from_3_0 ? _upgrade_function_3_0(value) : _upgrade_function_3_1(value);
+			}
+			if (from_3_0) {
+				type = _upgrade_token_3_0(type);
+			}
+			w[i] = type | (value << TOKEN_BITS);
 		}
 	}
 
