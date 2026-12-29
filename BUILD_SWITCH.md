@@ -56,6 +56,21 @@ bash drivers/deko3d/uam_generate.sh
 `deko3d_debug=yes` links deko3d's validating debug library and writes its
 errors to `sdmc:/godot/deko3d_errors.txt` (slower; for diagnosis).
 
+## Vulkan renderer (`nvk_lib=<path>`)
+
+Godot's Vulkan renderer runs on Mesa's NVK driver, which is linked into the engine.
+Build the driver once (needs Docker, about 20 minutes the first time), then point the
+engine's build at it:
+
+```
+bash misc/switch/nvk/build.sh          # makes bin/nvk/libvulkan.a
+scons ... nvk_lib=bin/nvk/libvulkan.a
+```
+
+It works next to deko3d and OpenGL in one `.nro`: `seal_nvk()` in `platform/switch/detect.py`
+hides all of the driver's names except its Vulkan functions, so they can't clash with the
+other Mesa code. Licences: `misc/switch/nvk/NOTICE.txt`, which also goes into the `.nro`.
+
 ## C# / .NET (`module_mono_enabled=yes`)
 
 C# uses [exelix11/mono-nx](https://github.com/exelix11/mono-nx)'s statically
@@ -126,16 +141,18 @@ The engine-picker sets most of these from its per-game settings.
 | Flag | Effect |
 |------|--------|
 | `--main-pack <path>` | Load a specific `.pck`, `.zip` or Android `.apk` export |
-| `--rendering-driver deko3d --rendering-method mobile` | Native deko3d renderer (what the picker uses by default) |
+| `--rendering-driver vulkan --rendering-method mobile` | Vulkan on Mesa NVK (what the picker uses by default) |
+| `--rendering-driver deko3d --rendering-method mobile` | Native deko3d renderer |
 | `--rendering-driver opengl3 --rendering-method gl_compatibility` | OpenGL over switch-mesa (picker: hold **L** when launching) |
 | `--verbose` | Verbose engine logging (forced on in debug templates) |
-| `--switch-perf` | Frame-cost breakdown every 5s (GPU MHz, process/physics ms, draw calls, node/object counts, VRAM) |
+| `--switch-perf` | Frame-cost breakdown in the log every 5s (fps, GPU MHz, process/physics ms, draw calls, node/object counts, VRAM) |
 | `--switch-os-name=<Name>` | Identity reported via `OS.get_name()` (`Android`, `Windows`, `macOS`, `Linux`, `iOS`). Default `Switch`. `OS.has_feature("switch")` is always true. |
 | `--switch-clocks=boost` | Opt into boost-profile clocks (CPU 1785 / GPU 768 docked, 460 handheld), re-applied on dock/undock. Off by default - engine uses system clocks like a normal title. |
 | `--switch-render-scale=<0.5-1.0>` | 3D scene rendered at this fraction of the resolution and upscaled; 2D/UI stays sharp |
 | `--switch-dynamic-res=<fps>[,<floor>]` | Dynamic resolution: the 3D scale moves between `--switch-render-scale` (or 100%) and `<floor>` (default 0.5) to hold `<fps>`, from the GPU frame time |
 | `--switch-upscale=bilinear\|fsr` | The 3D upscaler: bilinear, or AMD FSR 1 (sharper, costs a little GPU). FSR also works under the Mobile renderer on Switch |
 | `--switch-sharpen[=<0..1>]` | Image sharpening with FSR 1's RCAS pass (like Ounce2NX's sharpen stage), 0.5 by default. Picks the FSR upscaler; at a 3D scale of 100% it runs RCAS alone. The picker's "Sharpening" row passes 0.3 / 0.6 / 0.9 |
+| `--switch-dpi=<n>` | The screen's DPI as games see it; 96 gives the interface for big screens. Default: 236, or 96 when docked |
 | `--switch-steam-stub` | A neutral `Steam` singleton for games built with GodotSteam (which can't load on the Switch): Steam reports "not running", nothing is owned, and each Steam call is logged once. For testing a game's fallbacks; it unlocks nothing |
 | `--switch-physics=<ticks>` | Physics ticks per second, with at most 3 physics steps per rendered frame |
 | `--switch-quality=<list>` | Comma-separated overrides: `msaa:N` (0 off, 1 2x, 2 4x), `ssaa:N` (0 off, 1 FXAA, 2 SMAA), `glow:0`, `shadows:N` (soft-shadow quality, 0 hard), ... |

@@ -33,6 +33,11 @@ namespace Godot.NativeInterop
                 throw new ArgumentException("Unmanaged callbacks size mismatch.", nameof(unmanagedCallbacksSize));
 
             _unmanagedCallbacks = Unsafe.AsRef<UnmanagedCallbacks>((void*)unmanagedCallbacks);
+
+            // [Switch fork] The code that starts C# is compiled into the game, and only does this
+            // itself since Godot 4.8. Without it an older game reads every string and array at
+            // the wrong place.
+            Marshaling.Initialize();
         }
 
         private partial struct UnmanagedCallbacks

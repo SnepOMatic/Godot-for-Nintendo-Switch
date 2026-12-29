@@ -387,6 +387,9 @@ int main(int argc, char *argv[]) {
 			os.set_environment("GODOT_SWITCH_STEAM_STUB", "1");
 		} else if (strcmp(argv[i], "--switch-perf") == 0) {
 			os.perf_logging = true;
+		} else if (strncmp(argv[i], "--switch-dpi=", 13) == 0) {
+			// The screen's DPI as games see it, e.g. 96 for a desktop-sized interface.
+			os.forced_dpi = atoi(argv[i] + 13);
 		} else if (strncmp(argv[i], "--switch-buttons=", 17) == 0) {
 			// positional: Switch B (bottom) = JoyButton::A, SDL-style.
 			// labels (default): Switch A = JoyButton::A ("A" in Xbox-style prompts).

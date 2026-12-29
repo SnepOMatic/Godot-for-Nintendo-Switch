@@ -32,6 +32,7 @@ public:
 	String get_dksh_cache_path() const { return dksh_cache_path; }
 
 	bool perf_logging = false;
+	int forced_dpi = 0; // --switch-dpi
 	// --switch-render-scale=<0.25..1>: the root viewport's 3D render scale, held
 	// there every frame (games may set their own from a settings menu). 0 = off.
 	float forced_render_scale = 0.0f;

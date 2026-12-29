@@ -942,7 +942,12 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 	// Gated for the device build (DEKO3D_ENABLED) AND the offline baker
 	// (DEKO3D_SHADER_BAKER) so both agree on the pass structure and the baker
 	// produces the separate-pass tonemap variant the device will request.
+#ifdef DEKO3D_SHADER_BAKER
 	using_subpass_post_process = false;
+#else
+	static const bool s_deko3d = RD::get_singleton()->get_device_api_name() == "deko3d"; // Not on Vulkan.
+	using_subpass_post_process = !s_deko3d;
+#endif
 #endif
 	RendererRD::MaterialStorage::Samplers samplers;
 	bool hdr_render_target = false;

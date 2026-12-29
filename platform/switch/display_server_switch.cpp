@@ -5,10 +5,11 @@
 #include "display_server_switch.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
 #include "core/os/os.h"
 
-#include <malloc.h>
 #include <stdio.h>
+#include <unistd.h>
 #include "main/performance.h"
 #include "os_switch.h"
 #include "switch_clocks.h"
@@ -33,6 +34,10 @@
 #include "drivers/deko3d/rendering_context_driver_deko3d.h"
 #endif
 
+#ifdef VULKAN_ENABLED
+#include "rendering_context_driver_vulkan_switch.h"
+#endif
+
 static ObjectID window_attached_instance_id;
 
 Vector<String> DisplayServerSwitch::get_rendering_drivers_func() {
@@ -41,9 +46,10 @@ Vector<String> DisplayServerSwitch::get_rendering_drivers_func() {
 	drivers.push_back("opengl3");
 #endif
 #ifdef DEKO3D_ENABLED
-	// Advertised so the selection path exists. The driver is a scaffold and does
-	// not render yet; the constructor falls back to opengl3 for now.
 	drivers.push_back("deko3d");
+#endif
+#ifdef VULKAN_ENABLED
+	drivers.push_back("vulkan");
 #endif
 	return drivers;
 }
@@ -359,8 +365,11 @@ void DisplayServerSwitch::process_events() {
 		if (now - last_report > 5000000) {
 			last_report = now;
 			Performance *perf = Performance::get_singleton();
-			const struct mallinfo heap = mallinfo();
-			print_line(vformat("[perf] %d fps | gpu %d MHz | process %.1f ms | physics %.1f ms | draw calls %d | objects %d | nodes %d | active 3D bodies %d | video mem %.1f MB | heap in use %.1f MB",
+			// How far the heap has grown. Not mallinfo(): it walks the whole heap, which is a
+			// visible hitch with a big game.
+			extern char *fake_heap_start;
+			const uint64_t heap_grown = (uint64_t)((char *)sbrk(0) - fake_heap_start);
+			print_line(vformat("[perf] %d fps | gpu %d MHz | process %.1f ms | physics %.1f ms | draw calls %d | objects %d | nodes %d | active 3D bodies %d | video mem %.1f MB | heap %.1f MB",
 					(int)perf->get_monitor(Performance::TIME_FPS),
 					(int)switch_clocks_get_gpu_mhz(),
 					perf->get_monitor(Performance::TIME_PROCESS) * 1000.0,
@@ -370,9 +379,20 @@ void DisplayServerSwitch::process_events() {
 					(int)perf->get_monitor(Performance::OBJECT_NODE_COUNT),
 					(int)perf->get_monitor(Performance::PHYSICS_3D_ACTIVE_OBJECTS),
 					perf->get_monitor(Performance::RENDER_VIDEO_MEM_USED) / 1048576.0,
-					(double)(size_t)heap.uordblks / 1048576.0));
+					(double)heap_grown / 1048576.0));
 		}
 	}
+}
+
+// Games size their interface by this (small screen: phone layout, bigger text). 236 is the
+// console's own 6.2" screen; docked, a TV counts as a desktop monitor. --switch-dpi=<n>
+// overrides both.
+int DisplayServerSwitch::screen_get_dpi(int p_screen) const {
+	const int forced = static_cast<OS_Switch *>(OS::get_singleton())->forced_dpi;
+	if (forced > 0) {
+		return forced;
+	}
+	return appletGetOperationMode() == AppletOperationMode_Console ? 96 : 236;
 }
 
 void DisplayServerSwitch::release_rendering_thread() {
@@ -398,42 +418,53 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 
 	String rendering_driver = p_rendering_driver;
 
+#ifdef RD_ENABLED
+	// The Mobile and Forward+ renderers, on deko3d or on Vulkan (Mesa NVK).
+	if (rendering_driver == "deko3d" || rendering_driver == "vulkan") {
+		Error err = ERR_UNAVAILABLE;
 #ifdef DEKO3D_ENABLED
-	// deko3d RenderingDevice bring-up. This path is still incomplete (no shader
-	// pipeline yet), so RenderingDevice::initialize() gets through the
-	// device/queue/command/swapchain layer and then fails when the RD renderer
-	// tries to create its built-in shaders. That's expected until the uam shader
-	// path lands. Left behind the 'deko3d' selection so the default GL build is
-	// untouched.
-	if (rendering_driver == "deko3d") {
-		rendering_context = memnew(RenderingContextDriverDeko3d);
-		if (rendering_context->initialize() != OK) {
-			ERR_PRINT("Switch: failed to initialize the deko3d rendering context.");
-			memdelete(rendering_context);
-			rendering_context = nullptr;
+		if (rendering_driver == "deko3d") {
+			rendering_context = memnew(RenderingContextDriverDeko3d);
+			err = rendering_context->initialize();
+			if (err == OK) {
+				RenderingContextDriverDeko3d::WindowPlatformData wpd;
+				wpd.nwindow = nwindowGetDefault();
+				err = rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd);
+			}
+		}
+#endif
+#ifdef VULKAN_ENABLED
+		if (rendering_driver == "vulkan") {
+			// Its shader cache, apart from the one of the (older) Mesa behind OpenGL.
+			DirAccess::make_dir_recursive_absolute("sdmc:/switch/godot4/nvk_cache");
+			setenv("MESA_SHADER_CACHE_DIR", "sdmc:/switch/godot4/nvk_cache", 1);
+			rendering_context = memnew(RenderingContextDriverVulkanSwitch);
+			err = rendering_context->initialize();
+			if (err == OK) {
+				RenderingContextDriverVulkanSwitch::WindowPlatformData wpd;
+				wpd.window = nwindowGetDefault();
+				err = rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd);
+			}
+		}
+#endif
+		if (err == OK) {
+			rendering_context->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, window_size.width, window_size.height);
+			rendering_context->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
+
+			rendering_device = memnew(RenderingDevice);
+			err = rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID);
+		}
+		if (err != OK) {
+			ERR_PRINT(vformat("Switch: couldn't start the '%s' renderer (%s).", rendering_driver, rendering_context ? "see above" : "not in this build"));
+			if (rendering_device) {
+				memdelete(rendering_device);
+				rendering_device = nullptr;
+			}
+			if (rendering_context) {
+				memdelete(rendering_context);
+				rendering_context = nullptr;
+			}
 			return; // r_error stays ERR_UNAVAILABLE.
-		}
-
-		RenderingContextDriverDeko3d::WindowPlatformData wpd;
-		wpd.nwindow = nwindowGetDefault();
-		if (rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &wpd) != OK) {
-			ERR_PRINT("Switch: failed to create the deko3d main-window surface.");
-			memdelete(rendering_context);
-			rendering_context = nullptr;
-			return;
-		}
-
-		rendering_context->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, window_size.width, window_size.height);
-		rendering_context->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
-
-		rendering_device = memnew(RenderingDevice);
-		if (rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
-			memdelete(rendering_device);
-			rendering_device = nullptr;
-			memdelete(rendering_context);
-			rendering_context = nullptr;
-			ERR_PRINT("Switch: RenderingDevice initialization failed on the deko3d driver.");
-			return;
 		}
 		rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
 
@@ -449,9 +480,7 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 #endif
 
 #ifdef GLES3_ENABLED
-	// The Compatibility renderer is the only shipping renderer on this platform;
-	// projects configured for Forward+/Mobile (Vulkan) fall back, like Android
-	// does on devices without Vulkan.
+	// Anything else falls back to OpenGL, like Android does on devices without Vulkan.
 	if (rendering_driver != "opengl3") {
 		WARN_PRINT(vformat("Switch does not support the '%s' rendering driver, switching to OpenGL 3 (gl_compatibility).", rendering_driver));
 		rendering_driver = "opengl3";

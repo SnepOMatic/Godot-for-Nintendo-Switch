@@ -51,10 +51,15 @@ echo "::endgroup::"
 
 [ -f thirdparty/uam/generated/glsl/glsl_parser.cpp ] || bash drivers/deko3d/uam_generate.sh
 
+# The Vulkan driver, if it was built first (nvk/build.sh; switch_release.yml does).
+NVK_LIB=${NVK_LIB:-}
+if [ -z "$NVK_LIB" ] && [ -f bin/nvk/libvulkan.a ]; then NVK_LIB=bin/nvk/libvulkan.a; fi
+[ -n "$NVK_LIB" ] || echo "::notice::No Vulkan driver: building with deko3d and OpenGL only"
+
 # Same flags as engine-picker's build_engines.sh "godot4", without LTO: linking with it
 # needs more memory than the runners have.
 scons platform=switch target=template_release deko3d=yes disable_xr=no \
-	disable_path_overrides=no module_mono_enabled=yes mono_nx_root="$MONO_NX_ROOT" \
+	disable_path_overrides=no module_mono_enabled=yes mono_nx_root="$MONO_NX_ROOT" nvk_lib="$NVK_LIB" \
 	voxel_gpu=no voxel_sqlite=no voxel_tests=no lto=none -j"$(nproc)"
 
 ls -l bin/switch_template_release.mono.nro

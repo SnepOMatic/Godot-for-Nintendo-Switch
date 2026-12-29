@@ -9,6 +9,7 @@ files = [
     "audio_driver_switch.cpp",
     "display_server_switch.cpp",
     "gl_manager_switch.cpp",
+    "rendering_context_driver_vulkan_switch.cpp",  # nvk_lib=...
     "joypad_switch.cpp",
     "switch_keymap.cpp",
     "switch_steam_stub.cpp",  # --switch-steam-stub: neutral "Steam" singleton
@@ -47,6 +48,15 @@ env.Command(
     dkp + "/tools/bin/nacptool --create Godot 'Stary & Cpasjuste' " + version_str + " $TARGET",
 )
 
+# The Vulkan driver's licences. Also tells engine-picker that this engine has it.
+vulkan_mark = File("#platform/switch/romfs/vulkan.txt").abspath
+if env["vulkan"]:
+    import shutil
+
+    shutil.copyfile(File("#misc/switch/nvk/NOTICE.txt").abspath, vulkan_mark)
+elif os.path.isfile(vulkan_mark):
+    os.remove(vulkan_mark)
+
 nro = "#bin/switch_${target}" + (".mono" if env.get("module_mono_enabled", False) else "") + ".nro"
 
 env.Command(
@@ -56,6 +66,8 @@ env.Command(
     + "/tools/bin/elf2nro $SOURCE $TARGET --icon=platform/switch/icon.jpg --nacp=platform/switch/nacp_default.nacp --romfsdir=platform/switch/romfs",
 )
 env.Depends(target=nro, dependency="nacp_default.nacp")
+if env["vulkan"]:
+    env.Depends(target=nro, dependency="#misc/switch/nvk/NOTICE.txt")
 
 if env.get("module_mono_enabled", False):
     # GodotSharp.dll must match the engine's API, so it ships inside the NRO.

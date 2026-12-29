@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 
 from SCons.Variables import BoolVariable
@@ -32,6 +33,9 @@ def get_opts():
         # C#/.NET (module_mono_enabled=yes): mono-nx checkout with its SDK release
         # unpacked in the repo root (dotnet_runtime/artifacts, icu/libnx).
         ("mono_nx_root", "Path to the mono-nx checkout (C#/.NET support)", "../mono-nx"),
+        # Vulkan: Mesa's NVK driver for the Switch, built as a static library by
+        # misc/switch/nvk/build.sh (bin/nvk/libvulkan.a). Without it the engine has deko3d and OpenGL only.
+        ("nvk_lib", "Path to Mesa NVK's libvulkan.a (adds the Vulkan renderer)", ""),
     ]
 
 
@@ -39,8 +43,9 @@ def get_flags():
     return {
         "arch": "arm64",
         "target": "template_debug",
-        # Homebrew has no Vulkan driver; look into deko
+        # Switched on by nvk_lib=<path>. The driver is linked in: no loader, so no volk.
         "vulkan": False,
+        "use_volk": False,
         "opengl3": True,
         "openxr": False,
         # Embree is not a good fit for aarch64-none-elf.
@@ -67,6 +72,50 @@ def get_flags():
         # "mono": the C# module builds against mono-nx (module_mono_enabled=yes).
         "supported": ["mono"],
     }
+
+
+def seal_nvk(lib, dkp, tool_prefix):
+    """The Vulkan driver, with the libraries it uses, as one object that only shows its vk*
+    functions. It is a whole Mesa: next to switch-mesa's (OpenGL), Mesa's other names would
+    clash. Redone when the library changes."""
+    import subprocess
+
+    if not os.path.isfile(lib):
+        print_error("nvk_lib not found: " + lib)
+        sys.exit(255)
+    libs = []
+    for name in ("libexpat.a", "libzstd.a", "libz.a"):
+        for d in (os.path.dirname(lib) + "/lib", dkp + "/portlibs/switch/lib"):
+            if os.path.isfile(d + "/" + name):
+                libs.append(d + "/" + name)
+                break
+        else:
+            print_error("nvk_lib: the driver needs " + name + " (in portlibs, or in lib/ next to it)")
+            sys.exit(255)
+    out = os.path.abspath("bin/obj/nvk/nvk_sealed.o")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if os.path.isfile(out) and os.path.getmtime(out) >= max(os.path.getmtime(lib), os.path.getmtime(__file__)):
+        return out
+    print("Switch: preparing the Vulkan driver")
+    tmp = out + ".tmp"
+    # Only what the public functions need (the archive holds some objects twice).
+    names = subprocess.run([tool_prefix + "nm", "--defined-only", "-g", lib], capture_output=True, text=True).stdout
+    entry_points = sorted({l.split()[-1] for l in names.splitlines() if re.search(r" [TW] vk[A-Z]\w*$", l)})
+    if not entry_points:
+        print_error("nvk_lib: no Vulkan functions in " + lib)
+        sys.exit(255)
+    with open(out + ".args", "w") as f:
+        f.write("".join("-u " + n + "\n" for n in entry_points))
+    for cmd in (
+        [tool_prefix + "ld", "-r", "-o", tmp, "@" + out + ".args", "--start-group", lib] + libs + ["--end-group"],
+        # -R .group: no COMDAT groups, so the final link can't swap ours for others' code.
+        [tool_prefix + "objcopy", "--wildcard", "--keep-global-symbol=vk[A-Z]*", "-R", ".group", "--strip-debug", tmp],
+    ):
+        if subprocess.call(cmd) != 0:
+            print_error("nvk_lib: " + os.path.basename(cmd[0]) + " failed")
+            sys.exit(255)
+    os.replace(tmp, out)
+    return out
 
 
 def configure(env):
@@ -118,6 +167,14 @@ def configure(env):
         # Prepend (not append): deko3d depends on libnx symbols (e.g. the error
         # applet), so with a single-pass linker it must appear BEFORE -lnx.
         env.Prepend(LIBS=["deko3dd" if (env["target"] == "template_debug" or env["deko3d_debug"]) else "deko3d"])
+
+    env["vulkan"] = bool(env["nvk_lib"])
+    if env["nvk_lib"]:
+        env.Append(CPPDEFINES=["VULKAN_ENABLED", "VK_USE_PLATFORM_VI_NN"])
+        env.AppendUnique(CPPDEFINES=["RD_ENABLED"])
+        # Bigger stacks for Mesa's threads (rendering_context_driver_vulkan_switch.cpp).
+        env.Append(LINKFLAGS=["-Wl,--wrap=__syscall_thread_create"])
+        env.Prepend(LIBS=[env.File(seal_nvk(os.path.abspath(env["nvk_lib"]), dkp, tool_prefix))])
 
     # C#/.NET through mono-nx's statically linked Mono runtime
     # (platform/switch/switch_dotnet.cpp). The NRO is named switch_<target>.mono.nro.

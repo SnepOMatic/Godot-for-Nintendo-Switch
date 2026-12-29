@@ -510,7 +510,16 @@ void ShaderRD::_deko3d_drop_variant_files(Version *p_version, int p_group) {
 // next time). Once a group's variants are all there, the normal group file is
 // written. The engine-picker's "Compile all shaders up front" sets
 // GODOT_DEKO3D_SHADERS=upfront for Godot's own behaviour.
+// The Switch build also has Vulkan, which compiles much faster and does it all at once.
+static bool _is_deko3d() {
+	static const bool s_deko3d = RD::get_singleton()->get_device_api_name() == "deko3d";
+	return s_deko3d;
+}
+
 bool ShaderRD::_deko3d_lazy_enabled() {
+	if (!_is_deko3d()) {
+		return false;
+	}
 	static int8_t s_lazy = -1;
 	if (s_lazy < 0) {
 		const String mode = OS::get_singleton()->get_environment("GODOT_DEKO3D_SHADERS").to_lower();
@@ -601,8 +610,8 @@ void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
 		const uint64_t ms = (OS::get_singleton()->get_ticks_usec() - deko_t0) / 1000;
 		const uint32_t n = s_count.increment();
 		const uint64_t total = s_total_ms.add(ms);
-		print_line(vformat("deko3d MISS #%d: %s group=%d variant=%d ver_sha=%s: %d ms (glslang %d, spirv-cross %d, uam %d) %s; total %.1f s",
-				n, name, (int)p_data.group, (int)variant, _version_get_sha1(p_data.version), (int64_t)ms,
+		print_line(vformat("%s MISS #%d: %s group=%d variant=%d ver_sha=%s: %d ms (glslang %d, spirv-cross %d, uam %d) %s; total %.1f s",
+				_is_deko3d() ? "deko3d" : "vulkan", n, name, (int)p_data.group, (int)variant, _version_get_sha1(p_data.version), (int64_t)ms,
 				(int64_t)(deko_glslang_usec / 1000), (int64_t)(cross_usec / 1000), (int64_t)(uam_usec / 1000),
 				shader_data.is_empty() ? "FAILED" : "ok", total / 1000.0));
 	}

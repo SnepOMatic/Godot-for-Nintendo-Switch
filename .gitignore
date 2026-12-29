@@ -404,3 +404,4 @@ $RECYCLE.BIN/
 /build_log.txt
 # GodotSharp.dll, copied here by the build (misc/switch/generate_glue.sh)
 platform/switch/romfs/dotnet/
+platform/switch/romfs/vulkan.txt

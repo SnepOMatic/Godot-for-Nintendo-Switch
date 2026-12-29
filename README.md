@@ -49,7 +49,11 @@ To export your own game, use the normal Godot 4 editor: export for Android, Linu
 - **[Voxel Tools](https://github.com/Zylann/godot_voxel)** is built in, for games that need that module.
 
 ### Rendering
-- **deko3d** (default): a native `RenderingDevice` backend on devkitPro's
+One engine file has three renderers. The picker chooses one for all games or for each game:
+- **Vulkan** (the picker's default): Godot's own Vulkan renderer on Mesa's NVK driver, linked in.
+  The fastest in the 3D game measured so far (Disc Golf City), with much quicker shader
+  compiling, but about 500 MB more memory in use there.
+- **deko3d**: a native `RenderingDevice` backend on devkitPro's
   low-level GPU API, running Godot's **Mobile** renderer for 2D and 3D.
   Shaders go SPIR-V → GLSL (SPIRV-Cross) → DKSH (uam, compiled on the console).
 - **OpenGL 3 / Compatibility** (`--rendering-driver opengl3 --rendering-method
@@ -59,7 +63,8 @@ To export your own game, use the normal Godot 4 editor: export for Android, Linu
   set to Forward+.
 
 ### Shaders and caching
-Compiling shaders on the console is slow, so results are cached on the SD card:
+Compiling shaders on the console is slow, so results are cached on the SD card. Vulkan's are in
+`sdmc:/switch/godot4/nvk_cache/` and the game's own data. For deko3d:
 - **Material shaders** compile per variant on first use (default) or all at load
   (`--switch-shaders=upfront`, the picker's "Compile shaders" setting).
 - **Specialized pipelines** (constants compiled in, ~3× faster on the GPU than the
@@ -118,7 +123,7 @@ Most are in the picker's settings for each game; all are launch flags:
   shaders that take uam a long time are saved to `sdmc:/godot/slow_shaders/`.
 
 ## Known limitations
-- The deko3d driver is still in development, and hasn't been tested with every renderer feature.
+- The Vulkan and deko3d renderers are still in development, and haven't been tested with every renderer feature.
 - 3D-heavy games can be slow on the Tegra X1; render scale and boost clocks help.
 - Shader compilation stutters on first runs (see above).
 - Only player 1 is supported.
@@ -146,7 +151,7 @@ WSL / the `devkitpro/devkita64` image), and:
 
    ```
    nxlink -a <switch-ip> -s godot4_loader.nro \
-     --args '--main-pack "sdmc:/godot/My Game.pck" --rendering-driver deko3d --rendering-method mobile'
+     --args '--main-pack "sdmc:/godot/My Game.pck" --rendering-driver vulkan --rendering-method mobile'
    ```
 
    - Everything for the engine goes in **one** `--args` string; quote paths that
@@ -154,10 +159,10 @@ WSL / the `devkitpro/devkita64` image), and:
    - `-s` keeps the console output on your PC; leave it out to just launch.
    - The netloader shows the Switch's IP address.
 
-The game starts with the native deko3d renderer. Useful extras inside `--args`:
+The game starts with the Vulkan renderer. Useful extras inside `--args`:
 `--switch-clocks=boost` (faster clocks), `--switch-render-scale=0.75` (3D at
-75% resolution), or `--rendering-driver opengl3 --rendering-method
-gl_compatibility` instead of the deko3d flags for the OpenGL renderer. For a C#
+75% resolution), `--rendering-driver deko3d` instead of `vulkan`, or `--rendering-driver opengl3
+--rendering-method gl_compatibility` for OpenGL. For a C#
 game add `--switch-dotnet` and unpack a release's `dotnet.zip` in
 `sdmc:/switch/godot4/dotnet/`. Expect
 the first run to stutter while shaders compile; logs are in
@@ -172,6 +177,8 @@ bash drivers/deko3d/uam_generate.sh        # once: uam's generated sources
 scons platform=switch target=template_release deko3d=yes \
       module_mono_enabled=yes mono_nx_root=../mono-nx
 ```
+
+For Vulkan, run `bash misc/switch/nvk/build.sh` first (needs Docker) and add `nvk_lib=bin/nvk/libvulkan.a`.
 
 For C# games, run `bash misc/switch/generate_glue.sh` before `scons`. It makes the
 `GodotSharp.dll` that goes into the `.nro` (needs the .NET 10 SDK, and builds the Linux editor).
@@ -199,7 +206,10 @@ the devkitPro toolchain the SDK was built with (`devkitpro/devkita64:20260219` f
   This port would never have been possible without their work.
 * **exelix11**, for [mono-nx](https://github.com/exelix11/mono-nx), the Mono/.NET
   runtime and SDK for the Switch that C# support is built on.
-* **The Mesa project**, whose GLSL compiler uam is built from, and **switch-mesa /
+* **danfromtico**, for [mesa-switch](https://github.com/danfromtico/mesa-switch), Mesa's NVK Vulkan
+  driver on the Switch, and **bavvtm** for [the first Godot port on it](https://github.com/bavvtm/godot-platform-switch)
+  and driver patches. [Licences](misc/switch/nvk/NOTICE.txt).
+* **The Mesa project**, for NVK, and whose GLSL compiler uam is built from, and **switch-mesa /
   nouveau** for OpenGL on the console.
 * **The Khronos Group**, for glslang and SPIRV-Cross, used to turn Godot's
   shaders into deko3d ones.
