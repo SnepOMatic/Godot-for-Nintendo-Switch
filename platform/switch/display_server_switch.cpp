@@ -8,6 +8,7 @@
 #include "core/io/dir_access.h"
 #include "core/os/os.h"
 
+#include <malloc.h>
 #include <stdio.h>
 #include <unistd.h>
 #include "main/performance.h"
@@ -335,6 +336,36 @@ BitField<MouseButtonMask> DisplayServerSwitch::mouse_get_button_state() const {
 	return switch_keymap_mouse_buttons();
 }
 
+// --switch-perf: where the memory goes.
+extern "C" uint64_t switch_gpu_memory_bytes(void); // switch_gpu_memory.c
+extern "C" uint32_t switch_gpu_memory_maps(void);
+#ifdef VULKAN_ENABLED
+void switch_vulkan_memory(uint64_t *r_blocks, uint64_t *r_used); // rendering_device_driver_vulkan.cpp
+#endif
+
+static void _log_memory() {
+	const double mb = 1048576.0;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	String line = vformat("[mem] gpu %.1f MB in %d maps | textures %.1f MB | buffers %.1f MB",
+			switch_gpu_memory_bytes() / mb, (int)switch_gpu_memory_maps(),
+			rs->get_rendering_info(RenderingServerEnums::RENDERING_INFO_TEXTURE_MEM_USED) / mb,
+			rs->get_rendering_info(RenderingServerEnums::RENDERING_INFO_BUFFER_MEM_USED) / mb);
+#ifdef VULKAN_ENABLED
+	uint64_t blocks, used;
+	switch_vulkan_memory(&blocks, &used);
+	if (blocks) {
+		line += vformat(" | vulkan blocks %.1f MB, used %.1f MB", blocks / mb, used / mb);
+	}
+#endif
+	// Walks the whole heap, a visible hitch with a big game: once a minute only.
+	static int count = 0;
+	if (count++ % 12 == 6) {
+		const struct mallinfo info = mallinfo();
+		line += vformat(" | heap in use %.1f MB, free inside %.1f MB", (double)(size_t)info.uordblks / mb, (double)(size_t)info.fordblks / mb);
+	}
+	print_line(line);
+}
+
 void DisplayServerSwitch::process_events() {
 	if (joypad) {
 		joypad->process();
@@ -380,6 +411,7 @@ void DisplayServerSwitch::process_events() {
 					(int)perf->get_monitor(Performance::PHYSICS_3D_ACTIVE_OBJECTS),
 					perf->get_monitor(Performance::RENDER_VIDEO_MEM_USED) / 1048576.0,
 					(double)heap_grown / 1048576.0));
+			_log_memory();
 		}
 	}
 }
@@ -438,6 +470,8 @@ DisplayServerSwitch::DisplayServerSwitch(const String &p_rendering_driver, Displ
 			// Its shader cache, apart from the one of the (older) Mesa behind OpenGL.
 			DirAccess::make_dir_recursive_absolute("sdmc:/switch/godot4/nvk_cache");
 			setenv("MESA_SHADER_CACHE_DIR", "sdmc:/switch/godot4/nvk_cache", 1);
+			// Freed memory the driver keeps for reuse; its default is 128. (--switch-env= wins.)
+			setenv("NOUVEAU_HORIZON_BO_CACHE_MB", "32", 0);
 			rendering_context = memnew(RenderingContextDriverVulkanSwitch);
 			err = rendering_context->initialize();
 			if (err == OK) {

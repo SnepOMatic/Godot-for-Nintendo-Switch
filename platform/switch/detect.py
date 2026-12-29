@@ -154,6 +154,8 @@ def configure(env):
     env.Prepend(LINKFLAGS=arch_flags + ["-specs=" + dkp + "/libnx/switch.specs"])
     # Give every thread at least a 2 MB stack (see switch_mbedtls_entropy.c).
     env.Append(LINKFLAGS=["-Wl,--wrap=pthread_create"])
+    # Count the GPU's memory (switch_gpu_memory.c).
+    env.Append(LINKFLAGS=["-Wl,--wrap=nvMapCreate", "-Wl,--wrap=nvMapClose"])
     env.Append(LIBS=["EGL", "GLESv2", "glapi", "drm_nouveau", "nx"])
 
     # Experimental deko3d RenderingDeviceDriver scaffold (drivers/deko3d/).

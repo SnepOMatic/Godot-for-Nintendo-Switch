@@ -1271,7 +1271,9 @@ void RenderingDeviceDriverDeko3d::texture_free(TextureID p_texture) {
 
 uint64_t RenderingDeviceDriverDeko3d::texture_get_allocation_size(TextureID p_texture) {
 	TextureInfo *ti = (TextureInfo *)p_texture.id;
-	return ti ? ti->layout.getSize() : 0;
+	// A view of another texture has no memory of its own: only the original is counted when made,
+	// but this is asked for both when they are freed.
+	return ti && ti->owns_memory ? ti->layout.getSize() : 0;
 }
 
 void RenderingDeviceDriverDeko3d::texture_get_copyable_layout(TextureID p_texture, const TextureSubresource &p_subresource, TextureCopyableLayout *r_layout) {
@@ -4757,8 +4759,10 @@ uint64_t RenderingDeviceDriverDeko3d::get_resource_native_handle(DriverResource 
 	return p_driver_id.id;
 }
 
+extern "C" uint64_t switch_gpu_memory_bytes(void); // platform/switch/switch_gpu_memory.c
+
 uint64_t RenderingDeviceDriverDeko3d::get_total_memory_used() {
-	return 0;
+	return switch_gpu_memory_bytes();
 }
 
 uint64_t RenderingDeviceDriverDeko3d::get_lazily_memory_used() {

@@ -1589,6 +1589,26 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	return OK;
 }
 
+#ifdef HORIZON_ENABLED
+// [Switch fork] For --switch-perf: the memory blocks taken from the driver, and how much of them is used.
+static VmaAllocator switch_allocator = nullptr;
+void switch_vulkan_memory(uint64_t *r_blocks, uint64_t *r_used) {
+	*r_blocks = 0;
+	*r_used = 0;
+	if (switch_allocator == nullptr) {
+		return;
+	}
+	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
+	vmaGetMemoryProperties(switch_allocator, &memory_properties);
+	VmaBudget budgets[VK_MAX_MEMORY_HEAPS];
+	vmaGetHeapBudgets(switch_allocator, budgets);
+	for (uint32_t i = 0; i < memory_properties->memoryHeapCount; i++) {
+		*r_blocks += budgets[i].statistics.blockBytes;
+		*r_used += budgets[i].statistics.allocationBytes;
+	}
+}
+#endif
+
 Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	VmaAllocatorCreateInfo allocator_info = {};
 	allocator_info.physicalDevice = physical_device;
@@ -1605,8 +1625,16 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	if (physical_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_AMD && physical_device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
 		allocator_info.flags |= VMA_ALLOCATOR_CREATE_IGNORE_MAX_MEMORY_ALLOCATION_COUNT_BIT;
 	}
+#ifdef HORIZON_ENABLED
+	// [Switch fork] Memory is taken in blocks, 256 MB by default on a heap this big. Their
+	// unused ends come out of the same 3 GB that the game needs.
+	allocator_info.preferredLargeHeapBlockSize = 32 * 1024 * 1024;
+#endif
 	VkResult err = vmaCreateAllocator(&allocator_info, &allocator);
 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator (VkResult error %d).", err));
+#ifdef HORIZON_ENABLED
+	switch_allocator = allocator;
+#endif
 
 	// Check for device local, host visible and host coherent memory support.
 	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
@@ -7588,6 +7616,9 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 		vmaDestroyPool(allocator, E->value);
 		small_allocs_pools.remove(E);
 	}
+#ifdef HORIZON_ENABLED
+	switch_allocator = nullptr;
+#endif
 	vmaDestroyAllocator(allocator);
 
 	// Destroy linearly allocated descriptor pools.

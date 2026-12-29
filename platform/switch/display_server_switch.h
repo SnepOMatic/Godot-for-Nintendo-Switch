@@ -181,6 +181,11 @@ public:
 	void virtual_keyboard_hide() override { vk_requested = false; }
 	void _process_text_input();
 
+	// No keyboard layouts here: a key is what its place on a US keyboard says. (The default
+	// implementations return the same, but log an error each time a game shows a key's name.)
+	Key keyboard_get_keycode_from_physical(Key p_keycode) const override { return p_keycode; }
+	Key keyboard_get_label_from_physical(Key p_keycode) const override { return p_keycode; }
+
 	void cursor_set_shape(DisplayServerEnums::CursorShape p_shape) override {}
 	void cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape = DisplayServerEnums::CURSOR_ARROW, const Vector2 &p_hotspot = Vector2()) override {}
 
