@@ -145,6 +145,10 @@ bool OS_Switch::_check_internal_feature_support(const String &p_feature) {
 	if (p_feature == "mobile" || p_feature == "switch") {
 		return true;
 	}
+	// Lets the text server use switch_fallback_fonts() for characters a font lacks.
+	if (p_feature == "system_fonts") {
+		return true;
+	}
 	return false;
 }
 

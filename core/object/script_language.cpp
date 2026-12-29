@@ -411,6 +411,19 @@ void ScriptServer::global_classes_clear() {
 
 void ScriptServer::add_global_class(const StringName &p_class, const StringName &p_base, const StringName &p_language, const String &p_path, bool p_is_abstract, bool p_is_tool) {
 	ERR_FAIL_COND_MSG(p_class == p_base || (global_classes.has(p_base) && get_global_class_native_base(p_base) == p_class), "Cyclic inheritance in script class.");
+#ifdef HORIZON_ENABLED
+	// [Switch fork] This engine has classes the game's own one didn't (added modules, newer
+	// Godot). GDScript looks for native classes first, so a game's class with the same name
+	// would lose to them: hide the native one from scripts.
+	{
+		ClassDB::Locker::Lock lock(ClassDB::Locker::STATE_WRITE);
+		ClassDB::ClassInfo *native = ClassDB::classes.getptr(p_class);
+		if (native && native->exposed) {
+			native->exposed = false;
+			print_line(vformat("Switch: the game's class %s (%s) replaces the engine's class of that name.", p_class, p_path));
+		}
+	}
+#endif
 	GlobalScriptClass *existing = global_classes.getptr(p_class);
 	if (existing) {
 		// Update an existing class (only set dirty if something changed).

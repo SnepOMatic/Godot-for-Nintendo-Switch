@@ -94,6 +94,10 @@ void TextServerAdvanced::_bmp_font_destroy(void *p_data) {
 	memdelete(bm_font);
 }
 
+// [Switch fork] Set while a bitmap font without lowercase letters is shaped again with its
+// capitals in their place (see _shape_run).
+static thread_local bool bmp_use_capitals = false;
+
 hb_bool_t TextServerAdvanced::_bmp_get_nominal_glyph(hb_font_t *p_font, void *p_font_data, hb_codepoint_t p_unicode, hb_codepoint_t *r_glyph, void *p_user_data) {
 	const bmp_font_t *bm_font = static_cast<const bmp_font_t *>(p_font_data);
 
@@ -104,6 +108,9 @@ hb_bool_t TextServerAdvanced::_bmp_get_nominal_glyph(hb_font_t *p_font, void *p_
 	if (!bm_font->face->glyph_map.has(p_unicode)) {
 		if (bm_font->face->glyph_map.has(0xf000u + p_unicode)) {
 			*r_glyph = 0xf000u + p_unicode;
+			return true;
+		} else if (bmp_use_capitals && bm_font->face->glyph_map.has(u_toupper(p_unicode))) {
+			*r_glyph = u_toupper(p_unicode);
 			return true;
 		} else {
 			return false;
@@ -6227,7 +6234,9 @@ RID TextServerAdvanced::_find_sys_font_for_text(const RID &p_fdef, const String 
 			_font_set_spacing(sysf.rid, SPACING_TOP, key.extra_spacing[SPACING_TOP]);
 			_font_set_spacing(sysf.rid, SPACING_BOTTOM, key.extra_spacing[SPACING_BOTTOM]);
 			_font_set_spacing(sysf.rid, SPACING_SPACE, key.extra_spacing[SPACING_SPACE]);
-			_font_set_spacing(sysf.rid, SPACING_GLYPH, key.extra_spacing[SPACING_GLYPH]);
+			// [Switch fork] Negative spacing on a bitmap font takes out the padding in its glyph
+			// cells. This font has none, and its characters would overlap.
+			_font_set_spacing(sysf.rid, SPACING_GLYPH, key.fixed_size > 0 ? MAX(key.extra_spacing[SPACING_GLYPH], 0) : key.extra_spacing[SPACING_GLYPH]);
 
 			if (system_fonts.has(key)) {
 				system_fonts[key].var.push_back(sysf);
@@ -7132,13 +7141,36 @@ _FORCE_INLINE_ int TextServerAdvanced::_find_span(ShapedTextDataAdvanced *p_sd, 
 
 void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_start, int64_t p_end, const String &p_language, hb_script_t p_script, hb_direction_t p_direction, FontPriorityList &p_fonts, int64_t p_span_start, int64_t p_span_end, int64_t p_fb_index, int64_t p_prev_start, int64_t p_prev_end, RID p_prev_font) {
 	RID f;
+	bool use_capitals = false; // [Switch fork]
+	double fallback_x_off = 0.0; // [Switch fork]
 	int fs = p_sd->spans[p_span_start].font_size;
 	if (p_fb_index >= 0 && p_fb_index < p_fonts.size()) {
 		// Try font from list.
 		f = p_fonts[p_fb_index];
 	} else if (OS::get_singleton()->has_feature("system_fonts") && p_fonts.size() > 0 && ((p_fb_index == p_fonts.size()) || (p_fb_index > p_fonts.size() && p_start != p_prev_start))) {
 		// Try system fallback.
-		if (_font_is_allow_system_fallback(p_fonts[0])) {
+#ifdef HORIZON_ENABLED
+		// [Switch fork] Even for fonts that don't allow it. There is no native file dialog, so
+		// Godot's own shows file names in the game's font, which may only have capitals; and
+		// the alternative is a box or nothing at all.
+		bool allow_fallback = true;
+
+		// A pixel font with only capitals: use those for lowercase letters. They fit the
+		// game's text, letters of another font don't.
+		const char32_t first = p_sd->text[p_start];
+		const char32_t capital = u_toupper(first);
+		if (capital != first && _font_get_fixed_size(p_fonts[0]) > 0 && _font_has_char(p_fonts[0], capital)) {
+			f = p_fonts[0];
+			use_capitals = true;
+			allow_fallback = false;
+		} else if (_font_get_fixed_size(p_fonts[0]) > 0 && _font_get_spacing(p_fonts[0], SPACING_GLYPH) < 0) {
+			// Its glyphs are in the middle of cells that overlap by the spacing: line up with them.
+			fallback_x_off = -0.5 * _font_get_spacing(p_fonts[0], SPACING_GLYPH);
+		}
+#else
+		const bool allow_fallback = _font_is_allow_system_fallback(p_fonts[0]);
+#endif
+		if (allow_fallback) {
 			_update_chars(p_sd);
 
 			int64_t next = p_end;
@@ -7283,7 +7315,9 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 	_add_features(_font_get_opentype_feature_overrides(f), ftrs);
 	_add_features(p_sd->spans[p_span_start].features, ftrs);
 
+	bmp_use_capitals = use_capitals;
 	hb_shape(hb_font, p_sd->hb_buffer, ftrs.is_empty() ? nullptr : &ftrs[0], ftrs.size());
+	bmp_use_capitals = false;
 
 	unsigned int glyph_count = 0;
 	hb_glyph_info_t *glyph_info = hb_buffer_get_glyph_infos(p_sd->hb_buffer, &glyph_count);
@@ -7420,6 +7454,7 @@ void TextServerAdvanced::_shape_run(ShapedTextDataAdvanced *p_sd, int64_t p_star
 				}
 				if (p_sd->orientation == ORIENTATION_HORIZONTAL) {
 					gl.y_off += cached_offset;
+					gl.x_off += fallback_x_off;
 				} else {
 					gl.x_off += cached_offset;
 				}

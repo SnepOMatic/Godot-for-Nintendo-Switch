@@ -7,6 +7,7 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 
+#include <malloc.h>
 #include <stdio.h>
 #include "main/performance.h"
 #include "os_switch.h"
@@ -358,16 +359,18 @@ void DisplayServerSwitch::process_events() {
 		if (now - last_report > 5000000) {
 			last_report = now;
 			Performance *perf = Performance::get_singleton();
-			printf("[perf] gpu %u MHz | process %.1f ms | physics %.1f ms | draw calls %d | objects %d | nodes %d | active 3D bodies %d | video mem %.1f MB\n",
-					switch_clocks_get_gpu_mhz(),
+			const struct mallinfo heap = mallinfo();
+			print_line(vformat("[perf] %d fps | gpu %d MHz | process %.1f ms | physics %.1f ms | draw calls %d | objects %d | nodes %d | active 3D bodies %d | video mem %.1f MB | heap in use %.1f MB",
+					(int)perf->get_monitor(Performance::TIME_FPS),
+					(int)switch_clocks_get_gpu_mhz(),
 					perf->get_monitor(Performance::TIME_PROCESS) * 1000.0,
 					perf->get_monitor(Performance::TIME_PHYSICS_PROCESS) * 1000.0,
 					(int)RenderingServer::get_singleton()->get_rendering_info(RenderingServerEnums::RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 					(int)perf->get_monitor(Performance::OBJECT_COUNT),
 					(int)perf->get_monitor(Performance::OBJECT_NODE_COUNT),
 					(int)perf->get_monitor(Performance::PHYSICS_3D_ACTIVE_OBJECTS),
-					perf->get_monitor(Performance::RENDER_VIDEO_MEM_USED) / 1048576.0);
-			fflush(stdout);
+					perf->get_monitor(Performance::RENDER_VIDEO_MEM_USED) / 1048576.0,
+					(double)(size_t)heap.uordblks / 1048576.0));
 		}
 	}
 }

@@ -18,6 +18,7 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/logger.h"
+#include "core/io/resource_loader.h"
 #include "main/main.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -502,6 +503,10 @@ int main(int argc, char *argv[]) {
 		}
 		return EXIT_FAILURE;
 	}
+
+	// As on the web, whose games we also run: a scene loads without its missing files (web
+	// demos often leave out the full game's) instead of not at all.
+	ResourceLoader::set_abort_on_missing_resources(false);
 
 	if (Main::start() == EXIT_SUCCESS) {
 		SceneTree *tree = SceneTree::get_singleton();
