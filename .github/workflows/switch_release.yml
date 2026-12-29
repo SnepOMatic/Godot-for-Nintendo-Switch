@@ -105,9 +105,34 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  vulkan:
+    name: Vulkan driver
+    needs: plan
+    if: needs.plan.outputs.godot4_reuse != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.godot4_sha }}
+          sparse-checkout: misc/switch
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: nvk-out
+          key: nvk-${{ hashFiles('misc/switch/nvk/**') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash misc/switch/nvk/build.sh nvk-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nvk
+          path: nvk-out/
+          if-no-files-found: error
+          retention-days: 3
+
   godot4:
     name: Godot 4
-    needs: [plan, godot4-glue]
+    needs: [plan, godot4-glue, vulkan]
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:20260219 # see misc/switch/ci_build.sh
     timeout-minutes: 340
@@ -120,6 +145,10 @@ jobs:
         with:
           name: glue-godot4
           path: bin/GodotSharp_switch
+      - uses: actions/download-artifact@v4
+        with:
+          name: nvk
+          path: bin/nvk
       - uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.scons_cache/
@@ -246,6 +275,7 @@ jobs:
 
           engine-picker installs these for you (+ in the picker). By hand: copy the .nro files to \`sdmc:/switch/engines/\`.
           C# games also need the contents of dotnet.zip in \`sdmc:/switch/godot4/dotnet/\`.
+          Godot 4 includes Mesa's NVK Vulkan driver: [licences](https://github.com/$GITHUB_REPOSITORY/blob/$GODOT4_BRANCH/misc/switch/nvk/NOTICE.txt).
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/*.nro dist/dotnet.zip dist/version.json -R "$GITHUB_REPOSITORY" \
             --verify-tag --latest --title "$GITHUB_REF_NAME (build ${{ needs.plan.outputs.build }})" --notes-file notes.md
