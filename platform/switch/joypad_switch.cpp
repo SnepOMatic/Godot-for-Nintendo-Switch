@@ -72,12 +72,16 @@ void JoypadSwitch::process() {
 			continue;
 		}
 
-		const u64 eaten = text_input_active ? (u64)HidNpadButton_Minus : 0;
-		if (eaten && (padGetButtonsDown(&pads[index]) & HidNpadButton_Minus)) {
+		ignored[index] = (ignore_requested ? ~(u64)0 : ignored[index]) & padGetButtons(&pads[index]);
+		u64 eaten = text_input_active ? (u64)HidNpadButton_Minus : 0;
+		const bool minus_ignored = ignore_requested || (ignored[index] & HidNpadButton_Minus);
+		if (eaten && !minus_ignored && (padGetButtonsDown(&pads[index]) & HidNpadButton_Minus)) {
 			minus_pressed = true;
 		}
+		eaten |= ignore_requested ? ~(u64)0 : ignored[index]; // All: also what was tapped meanwhile.
 
 		if (index == 0) {
+			keymap.text_input_active = text_input_active;
 			keymap.process(input, &pads[0], eaten);
 			if (keymap.is_active() && !keymap.joypad_enabled()) {
 				continue; // Keyboard only for player 1 (keymap "joypad = no").
@@ -127,4 +131,5 @@ void JoypadSwitch::process() {
 			pending_release[index] = taps;
 		}
 	}
+	ignore_requested = false;
 }

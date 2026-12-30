@@ -115,14 +115,9 @@ static bool _switch_keyboard(const String &p_header, const String &p_guide, cons
 	return true;
 }
 
-// The LineEdit/TextEdit being edited in the main window, if any.
-static Control *_switch_focused_text_field() {
-	SceneTree *tree = SceneTree::get_singleton();
-	Window *root = tree ? tree->get_root() : nullptr;
-	if (!root) {
-		return nullptr;
-	}
-	Control *c = root->gui_get_focus_owner();
+// The LineEdit/TextEdit being edited in this viewport, if any.
+static Control *_switch_text_field_in(const Viewport *p_viewport) {
+	Control *c = p_viewport->gui_get_focus_owner();
 	if (!c || !c->is_visible_in_tree()) {
 		return nullptr;
 	}
@@ -135,15 +130,58 @@ static Control *_switch_focused_text_field() {
 	return nullptr;
 }
 
+// The same for the whole game: the main window first, then the others. Each viewport has a
+// focus of its own, and menus are also drawn in one of theirs (popups, screens in a 3D scene).
+static Control *_switch_focused_text_field() {
+	SceneTree *tree = SceneTree::get_singleton();
+	Window *root = tree ? tree->get_root() : nullptr;
+	if (!root) {
+		return nullptr;
+	}
+	if (Control *c = _switch_text_field_in(root)) {
+		return c;
+	}
+	for (Node *node : tree->get_nodes_in_group(SNAME("_viewports"))) {
+		const Viewport *viewport = Object::cast_to<Viewport>(node);
+		if (!viewport || viewport == root) {
+			continue;
+		}
+		const Window *window = Object::cast_to<Window>(node);
+		if (window && !window->is_visible()) {
+			continue;
+		}
+		Control *c = _switch_text_field_in(viewport);
+		const LineEdit *le = Object::cast_to<LineEdit>(c);
+		if (c && (!le || le->is_editing())) { // Not one that only kept the focus.
+			return c;
+		}
+	}
+	return nullptr;
+}
+
+// What closed the keyboard (a touch or button on its OK) is not meant for the game.
+void DisplayServerSwitch::_text_input_closed() {
+	vk_requested = false;
+	touch_ignored = true;
+	if (joypad) {
+		joypad->ignore_held_buttons();
+	}
+}
+
 void DisplayServerSwitch::_process_text_input() {
 	Control *field = _switch_focused_text_field();
-	bool open = vk_requested;
-	vk_requested = false;
 	if (joypad) {
-		open |= joypad->take_minus_press() && field;
+		vk_requested |= joypad->take_minus_press() && field;
 		joypad->text_input_active = field != nullptr;
 	}
-	if (!open || !field) {
+	// A tap on a field asks twice, when the finger goes down and when it is lifted: open once,
+	// a moment after the second.
+	frames_without_touch = last_touch_state.count > 0 ? 0 : MIN(frames_without_touch + 1, 100);
+	if (!vk_requested || (field && frames_without_touch < 3)) {
+		return;
+	}
+	vk_requested = false;
+	if (!field) {
 		return;
 	}
 	LineEdit *le = Object::cast_to<LineEdit>(field);
@@ -151,6 +189,7 @@ void DisplayServerSwitch::_process_text_input() {
 	String text;
 	const bool ok = le ? _switch_keyboard(String(), le->get_placeholder(), le->get_text(), (int)le->get_virtual_keyboard_type(), le->get_max_length(), false, le->is_secret(), text)
 					   : _switch_keyboard(String(), te->get_placeholder(), te->get_text(), DisplayServerEnums::KEYBOARD_TYPE_MULTILINE, 0, true, false, text);
+	_text_input_closed();
 	if (!ok) {
 		return;
 	}
@@ -167,6 +206,7 @@ void DisplayServerSwitch::_process_text_input() {
 		te->set_caret_column(te->get_line(last).length());
 		te->emit_signal(SNAME("text_changed"));
 	}
+	vk_requested = false; // LineEdit.clear() asks too, and chats call it once a line is sent.
 }
 
 Error DisplayServerSwitch::dialog_input_text(String p_title, String p_description, String p_partial, const Callable &p_callback) {
@@ -174,6 +214,7 @@ Error DisplayServerSwitch::dialog_input_text(String p_title, String p_descriptio
 	if (!_switch_keyboard(p_title, p_description, p_partial, DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, 0, false, false, text)) {
 		text = p_partial; // Cancelled: as a desktop dialog's Cancel, keep the text it had.
 	}
+	_text_input_closed();
 	if (p_callback.is_valid()) {
 		p_callback.call_deferred(text);
 	}
@@ -246,6 +287,10 @@ void DisplayServerSwitch::_process_touch() {
 	HidTouchScreenState state = {};
 	if (!hidGetTouchScreenStates(&state, 1)) {
 		return;
+	}
+	if (touch_ignored) { // Until all fingers are lifted.
+		touch_ignored = state.count > 0;
+		state.count = 0;
 	}
 
 	Input *input = Input::get_singleton();

@@ -207,7 +207,7 @@ void SwitchKeymap::_send(Input *p_input, uint32_t p_scancode, bool p_pressed) {
 	ev->set_physical_keycode(key);
 	ev->set_key_label(key);
 	ev->set_pressed(p_pressed);
-	if (p_pressed) {
+	if (p_pressed && !text_input_active) {
 		// Text the key would type (lower case, no modifiers), for LineEdit etc.
 		if (key >= Key::A && key <= Key::Z) {
 			ev->set_unicode(p_scancode - (uint32_t)Key::A + 'a');

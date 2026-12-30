@@ -179,7 +179,10 @@ public:
 	bool vk_requested = false;
 	void virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect = Rect2(), DisplayServerEnums::VirtualKeyboardType p_type = DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, int p_max_length = -1, int p_cursor_start = -1, int p_cursor_end = -1) override { vk_requested = true; }
 	void virtual_keyboard_hide() override { vk_requested = false; }
+	bool touch_ignored = false;
+	int frames_without_touch = 0;
 	void _process_text_input();
+	void _text_input_closed();
 
 	// No keyboard layouts here: a key is what its place on a US keyboard says. (The default
 	// implementations return the same, but log an error each time a game shows a key's name.)

@@ -64,6 +64,9 @@ class SwitchKeymap {
 	void _log_game_actions();
 
 public:
+	// A text field is being edited: keys still reach the game, but type no letters into it.
+	bool text_input_active = false;
+
 	void load();
 	bool is_active() const { return !bindings.is_empty(); }
 	bool joypad_enabled() const { return send_joypad; }
