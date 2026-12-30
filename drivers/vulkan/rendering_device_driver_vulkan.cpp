@@ -3291,6 +3291,19 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 	VkResult err;
 	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
 	Queue &device_queue = queue_families[command_queue->queue_family][command_queue->queue_index];
+#ifdef SWITCH_VULKAN_OVERLAY
+	struct OverlayLock {
+		Mutex *mutex;
+		~OverlayLock() {
+			if (mutex) {
+				mutex->unlock();
+			}
+		}
+	} overlay_lock = { p_swap_chains.size() > 0 ? &status_overlay.mutex : nullptr };
+	if (overlay_lock.mutex) {
+		overlay_lock.mutex->lock();
+	}
+#endif
 	Fence *fence = (Fence *)(p_cmd_fence.id);
 	VkFence vk_fence = (fence != nullptr) ? fence->vk_fence : VK_NULL_HANDLE;
 
@@ -3339,6 +3352,15 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)(p_cmd_buffers[i].id);
 			command_buffers.push_back(command_buffer->vk_command_buffer);
 		}
+
+#ifdef SWITCH_VULKAN_OVERLAY
+		if (p_swap_chains.size() > 0) {
+			const VkCommandBuffer badge = status_overlay.decorate_frame(((const SwapChain *)(p_swap_chains[0].id))->image_index);
+			if (badge != VK_NULL_HANDLE) {
+				command_buffers.push_back(badge);
+			}
+		}
+#endif
 
 		for (uint32_t i = 0; i < p_cmd_semaphores.size(); i++) {
 			signal_semaphores.push_back(VkSemaphore(p_cmd_semaphores[i].id));
@@ -3430,6 +3452,9 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		bool any_result_is_out_of_date = false;
 		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
 			SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
+#ifdef SWITCH_VULKAN_OVERLAY
+			status_overlay.note_present(swap_chain->image_index);
+#endif
 			swap_chain->image_index = UINT_MAX;
 			if (results[i] == VK_ERROR_OUT_OF_DATE_KHR) {
 				context_driver->surface_set_needs_resize(swap_chain->surface, true);
@@ -3715,6 +3740,10 @@ bool RenderingDeviceDriverVulkan::_determine_swap_chain_format(RenderingContextD
 }
 
 void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
+#ifdef SWITCH_VULKAN_OVERLAY
+	MutexLock overlay_lock(status_overlay.mutex);
+	status_overlay.clear_target();
+#endif
 	// Destroy views and framebuffers associated to the swapchain's images.
 	for (FramebufferID framebuffer : swap_chain->framebuffers) {
 		framebuffer_free(framebuffer);
@@ -3776,6 +3805,9 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 
 	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
+#ifdef SWITCH_VULKAN_OVERLAY
+	MutexLock overlay_lock(status_overlay.mutex);
+#endif
 
 	// Release all current contents of the swap chain.
 	_swap_chain_release(swap_chain);
@@ -3921,6 +3953,9 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.imageExtent = extent;
 	swap_create_info.imageArrayLayers = 1;
 	swap_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+#ifdef SWITCH_VULKAN_OVERLAY
+	swap_create_info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+#endif
 	swap_create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	swap_create_info.preTransform = surface_transform_bits;
 	switch (swap_create_info.preTransform) {
@@ -4084,6 +4119,12 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
 	context_driver->surface_set_needs_resize(swap_chain->surface, false);
 
+#ifdef SWITCH_VULKAN_OVERLAY
+	Queue &device_queue = queue_families[command_queue->queue_family][command_queue->queue_index];
+	status_overlay.set_target(physical_device, vk_device, command_queue->queue_family, device_queue.queue, &device_queue.submit_mutex, swap_chain->vk_swapchain, swap_chain->format, extent, swap_chain->images.ptr(), image_count);
+	status_overlay.present_boot();
+#endif
+
 	return OK;
 }
 
@@ -4125,6 +4166,9 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	swap_chain->command_queues_acquired.push_back(command_queue);
 	swap_chain->command_queues_acquired_semaphores.push_back(semaphore_index);
 
+#ifdef SWITCH_VULKAN_OVERLAY
+	MutexLock overlay_lock(status_overlay.mutex);
+#endif
 	err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
 	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
 		// Out of date leaves the semaphore in a signaled state that will never finish, so it's necessary to recreate it.
@@ -6338,6 +6382,9 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
+#ifdef SWITCH_VULKAN_OVERLAY
+	SwitchPipelineScope pipeline_scope;
+#endif
 	VkResult err = vkCreateGraphicsPipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
@@ -6857,6 +6904,9 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
+#ifdef SWITCH_VULKAN_OVERLAY
+	SwitchPipelineScope pipeline_scope;
+#endif
 	VkResult err = vkCreateComputePipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
@@ -7630,6 +7680,9 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 		}
 	}
 
+#ifdef SWITCH_VULKAN_OVERLAY
+	status_overlay.finish();
+#endif
 	if (vk_device != VK_NULL_HANDLE) {
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));
 	}

@@ -6,7 +6,7 @@ Godot 4.8 as Nintendo Switch homebrew, with a native GPU renderer and C# support
 
 [![Latest release](https://img.shields.io/github/v/release/SnepOMatic/Godot-for-Nintendo-Switch?label=release)](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/releases/latest)
 
-[Play a game](#play-a-game) · [What it supports](#what-it-supports) · [Known limitations](#known-limitations) · [Building](#how-to-build)
+[Play a game](#play-a-game) · [What it supports](#what-it-supports) · [Known limitations](#known-limitations) · [Shader FAQ](#why-does-it-say-compiling-shaders) · [Building](#how-to-build)
 
 </div>
 
@@ -49,10 +49,11 @@ To export your own game, use the normal Godot 4 editor: export for Android, Linu
 - **[Voxel Tools](https://github.com/Zylann/godot_voxel)** is built in, for games that need that module.
 
 ### Rendering
-One engine file has three renderers. The picker chooses one for all games or for each game:
+One engine file has three renderers. From the picker, games use **Vulkan** unless you choose another, for all games
+(Settings, *3D renderer*) or for one (<kbd>Y</kbd> on the game, *Renderer*):
 - **Vulkan** (the picker's default): Godot's own Vulkan renderer on Mesa's NVK driver, linked in.
   The fastest in the 3D game measured so far (Disc Golf City), with much quicker shader
-  compiling, but about 500 MB more memory in use there.
+  compiling, and 100 to 200 MB more memory in use there.
 - **deko3d**: a native `RenderingDevice` backend on devkitPro's
   low-level GPU API, running Godot's **Mobile** renderer for 2D and 3D.
   Shaders go SPIR-V → GLSL (SPIRV-Cross) → DKSH (uam, compiled on the console).
@@ -74,6 +75,13 @@ Compiling shaders on the console is slow, so results are cached on the SD card. 
 
 The first run through a game stutters while its shaders compile; later runs load
 them from the cache.
+
+#### Why does it say "Compiling shaders"?
+The game needs shaders that aren't on the SD card yet, and may stand still until they are done (Vulkan and deko3d).
+The second number is how many it has asked for *so far*: a new level, material or effect adds more, so it can go from
+"3 / 10" to "12 / 30". Once it has caught up the message goes away, and the next batch counts from zero. On Vulkan
+the message can stay a little longer without a count, while the driver finishes the GPU code. Closing the game from HOME
+is safe; what was finished is kept.
 
 ### Input
 - Player 1 on handheld mode or the first connected controller (Joy-Cons / Pro

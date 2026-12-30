@@ -24,6 +24,8 @@ bool deko3d_shader_compile_active();
 // finished. Resets at the start of each compile burst.
 void deko3d_shader_progress_queued(uint32_t p_count);
 void deko3d_shader_progress_done();
+// For drivers/vulkan/switch_status_overlay.cpp. 0 queued: nothing to show.
+void deko3d_shader_progress_get(uint32_t &r_done, uint32_t &r_queued);
 
 class Deko3dStatusOverlay {
 public:

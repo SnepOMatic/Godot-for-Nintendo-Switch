@@ -36,6 +36,8 @@ void deko3d_bake_take_timing(uint64_t &r_cross_usec, uint64_t &r_uam_usec);
 // drivers/deko3d/deko3d_status_overlay.cpp: the badge's "done / queued" counter.
 void deko3d_shader_progress_queued(uint32_t p_count);
 void deko3d_shader_progress_done();
+void deko3d_shader_compile_begin();
+void deko3d_shader_compile_end();
 #include "core/templates/safe_refcount.h"
 #include "core/templates/hashfuncs.h" // Checksum of the per-variant cache files.
 #endif
@@ -587,6 +589,23 @@ void ShaderRD::_compile_variant(uint32_t p_variant, CompileData p_data) {
 			DirAccess::remove_absolute(partial); // Unusable: compile it again.
 		}
 	}
+#endif
+
+#if defined(DEKO3D_ENABLED) && defined(VULKAN_ENABLED)
+	// Vulkan: the "Compiling shaders" message. deko3d says so itself, in its compiler.
+	struct CompileActive {
+		const bool vulkan = !_is_deko3d();
+		CompileActive() {
+			if (vulkan) {
+				deko3d_shader_compile_begin();
+			}
+		}
+		~CompileActive() {
+			if (vulkan) {
+				deko3d_shader_compile_end();
+			}
+		}
+	} compile_active;
 #endif
 
 	// deko3d diagnostic: reaching here on-device means neither the baked pack nor

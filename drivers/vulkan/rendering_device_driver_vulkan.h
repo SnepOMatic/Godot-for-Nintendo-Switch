@@ -35,6 +35,7 @@
 #include "core/templates/rb_map.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
+#include "drivers/vulkan/switch_status_overlay.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #ifdef DEBUG_ENABLED
@@ -425,6 +426,10 @@ public:
 	/********************/
 
 private:
+#ifdef SWITCH_VULKAN_OVERLAY
+	SwitchVulkanOverlay status_overlay; // "Compiling shaders".
+#endif
+
 	struct SwapChain {
 		VkSwapchainKHR vk_swapchain = VK_NULL_HANDLE;
 		RenderingContextDriver::SurfaceID surface = RenderingContextDriver::SurfaceID();

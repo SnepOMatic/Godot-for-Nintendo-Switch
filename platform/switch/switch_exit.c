@@ -18,7 +18,8 @@
 /* appletMainLoop() in its place (never both at once: poll_mutex).        */
 /*                                                                        */
 /* Watchdog: if the clean shutdown hangs (or a compile is still running), */
-/* the game could never be closed. After SWITCH_EXIT_TIMEOUT_NS the       */
+/* the game could never be closed. After SWITCH_EXIT_TIMEOUT_NS (or       */
+/* _BUSY_TIMEOUT_NS, if the main thread hasn't noticed the request) the   */
 /* watchdog flushes the log, pauses every engine thread (main included)   */
 /* so nothing new reaches the GPU, gives in-flight work a moment to       */
 /* drain, and unlocks anyway. Shader cache files are written atomically   */
@@ -31,6 +32,7 @@
 #include <switch.h>
 
 #define SWITCH_EXIT_TIMEOUT_NS (8000000000ULL)
+#define SWITCH_EXIT_BUSY_TIMEOUT_NS (3000000000ULL) // The main thread has not even seen the request.
 #define SWITCH_EXIT_POLL_AFTER_NS (1000000000ULL)
 #define SWITCH_EXIT_POLL_EVERY_NS (200000000ULL)
 
@@ -42,16 +44,27 @@ static AppletHookCookie exit_hook_cookie;
 static atomic_bool exit_locked = false;
 static atomic_bool exit_requested = false;
 static atomic_bool exit_done = false;
+static atomic_bool main_saw_exit = false;
+static atomic_bool log_flushed = false;
 static Thread watchdog_thread;
+static Thread flush_thread; // Created at startup: that takes memory.
+static bool flush_thread_ready = false;
 static Thread poller_thread;
 static atomic_bool poller_running = false;
 static Mutex poll_mutex;
 static atomic_ullong main_loop_tick = 0; // armGetSystemTick() of the main thread's last visit.
 static Handle main_thread = INVALID_HANDLE;
 
+// The log's lock, or the heap's, may be held by a thread that is stuck: not in the watchdog.
+static void _switch_exit_flush_log(void *p_arg) {
+	(void)p_arg;
+	switch_log_flush();
+	atomic_store(&log_flushed, true);
+}
+
 static void _switch_exit_watchdog(void *p_arg) {
 	(void)p_arg;
-	for (u64 waited = 0; waited < SWITCH_EXIT_TIMEOUT_NS; waited += 100000000ULL) {
+	for (u64 waited = 0; waited < (atomic_load(&main_saw_exit) ? SWITCH_EXIT_TIMEOUT_NS : SWITCH_EXIT_BUSY_TIMEOUT_NS); waited += 100000000ULL) {
 		if (atomic_load(&exit_done)) {
 			return;
 		}
@@ -60,15 +73,18 @@ static void _switch_exit_watchdog(void *p_arg) {
 	if (atomic_load(&exit_done)) {
 		return;
 	}
-	godot_switch_exit_trace("exit watchdog: clean shutdown took too long, forcing the close");
-	switch_log_flush(); // Before pausing: a paused thread could hold the file lock.
-	// Stop everything that could still submit GPU work, then let it drain.
+	if (flush_thread_ready && R_SUCCEEDED(threadStart(&flush_thread))) { // Before pausing.
+		for (int i = 0; i < 10 && !atomic_load(&log_flushed); i++) {
+			svcSleepThread(100000000ULL);
+		}
+	}
+	// Stop everything that could still submit GPU work, then let it drain. From here on
+	// nothing that allocates or opens a file: a paused thread can hold the heap's lock, and
+	// the close would wait for it forever.
+	godot_switch_pause_stray_threads();
 	if (main_thread != INVALID_HANDLE) {
 		svcSetThreadActivity(main_thread, ThreadActivity_Paused);
 	}
-	char msg[96];
-	snprintf(msg, sizeof msg, "exit watchdog: paused main + %d engine thread(s)", godot_switch_pause_stray_threads());
-	godot_switch_exit_trace(msg);
 	svcSleepThread(250000000ULL);
 	atomic_store(&exit_done, true);
 	appletUnlockExit(); // Exit was requested, so Horizon closes us here.
@@ -120,6 +136,7 @@ void switch_exit_begin(void) {
 	main_thread = threadGetCurHandle();
 	mutexInit(&poll_mutex);
 	atomic_store(&main_loop_tick, armGetSystemTick());
+	flush_thread_ready = R_SUCCEEDED(threadCreate(&flush_thread, _switch_exit_flush_log, NULL, NULL, 0x4000, 0x2C, -2));
 	appletHook(&exit_hook_cookie, _switch_exit_hook, NULL);
 	atomic_store(&poller_running, true);
 	if (R_SUCCEEDED(threadCreate(&poller_thread, _switch_exit_poller, NULL, NULL, 0x4000, 0x2C, -2))) {
@@ -132,6 +149,7 @@ void switch_exit_begin(void) {
 // The main loop's appletMainLoop(): false once the game should quit.
 bool switch_exit_main_loop(void) {
 	if (atomic_load(&exit_requested)) {
+		atomic_store(&main_saw_exit, true);
 		return false;
 	}
 	if (!atomic_load(&exit_locked)) {
@@ -144,7 +162,11 @@ bool switch_exit_main_loop(void) {
 	if (!keep_running) {
 		atomic_store(&exit_requested, true);
 	}
-	return keep_running && !atomic_load(&exit_requested);
+	if (atomic_load(&exit_requested)) {
+		atomic_store(&main_saw_exit, true);
+		return false;
+	}
+	return true;
 }
 
 // True once HOME -> Close was chosen.

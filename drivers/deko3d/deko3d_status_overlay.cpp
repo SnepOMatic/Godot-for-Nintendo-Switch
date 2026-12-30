@@ -60,6 +60,14 @@ void deko3d_shader_progress_done() {
 	s_progress_done.increment();
 }
 
+void deko3d_shader_progress_get(uint32_t &r_done, uint32_t &r_queued) {
+	r_done = s_progress_done.get();
+	r_queued = s_progress_queued.get();
+	if (r_done >= r_queued && !deko3d_shader_compile_active()) {
+		r_queued = 0; // A finished burst (Vulkan: only the GPU code is still compiling).
+	}
+}
+
 bool deko3d_shader_compile_active() {
 	if (s_compiles_in_flight.get() > 0) {
 		return true;
