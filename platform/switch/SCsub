@@ -61,7 +61,7 @@ version_str += "-b" + build_number if build_number else "-dev"
 env.Command(
     "nacp_default.nacp",
     env.Value(version_str),  # Rebuilt when it changes.
-    "/opt/devkitpro/tools/bin/nacptool --create Godot 'Stary & Cpasjuste' " + version_str + " $TARGET",
+    "/opt/devkitpro/tools/bin/nacptool --create Godot SnepOMatic " + version_str + " $TARGET",
 )
 
 # if someone needs this they can enable it themselves..
