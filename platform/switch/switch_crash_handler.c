@@ -26,6 +26,7 @@ u8 __nx_exception_stack[0x8000] __attribute__((aligned(16)));
 u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
 
 u64 switch_module_base(void);
+const char *switch_android_lib_at(uint64_t p_address, uint64_t *r_offset); // switch_android_lib.cpp
 
 static u64 _switch_module_base(void) {
 	MemoryInfo info;
@@ -95,6 +96,15 @@ void __libnx_exception_handler(ThreadExceptionDump *p_ctx) {
 	_crash_printf("module base: 0x%lx\n", (unsigned long)base);
 	_crash_printf("pc  0x%lx  (offset 0x%lx)\n", (unsigned long)p_ctx->pc.x, (unsigned long)(p_ctx->pc.x - base));
 	_crash_printf("lr  0x%lx  (offset 0x%lx)\n", (unsigned long)p_ctx->lr.x, (unsigned long)(p_ctx->lr.x - base));
+	uint64_t lib_offset = 0;
+	const char *lib = switch_android_lib_at(p_ctx->pc.x, &lib_offset);
+	if (lib) {
+		_crash_printf("pc is in %s + 0x%lx\n", lib, (unsigned long)lib_offset);
+	}
+	lib = switch_android_lib_at(p_ctx->lr.x, &lib_offset);
+	if (lib) {
+		_crash_printf("lr is in %s + 0x%lx\n", lib, (unsigned long)lib_offset);
+	}
 	_crash_printf("sp  0x%lx  far 0x%lx  esr 0x%x\n", (unsigned long)p_ctx->sp.x, (unsigned long)p_ctx->far.x, (unsigned)p_ctx->esr);
 	for (int i = 0; i < 29; i++) {
 		_crash_printf("x%-2d 0x%lx\n", i, (unsigned long)p_ctx->cpu_gprs[i].x);

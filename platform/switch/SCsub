@@ -16,6 +16,9 @@ files = [
     "switch_mbedtls_entropy.c",
     "switch_exit.c",
     "switch_gpu_memory.c",  # --switch-perf: memory in use by the GPU
+    "switch_android_elf.c",  # Native libraries of Android games.
+    "switch_android_libc.c",
+    "switch_android_lib.cpp",
     "switch_crash_handler.c",  # CPU faults -> sdmc:/godot/crash_godot4.txt
     "switch_cpu_sampler.c",  # SWITCH_CPU_SAMPLE=1 -> sdmc:/godot/cpu_samples.txt
 ]

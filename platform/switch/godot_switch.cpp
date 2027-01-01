@@ -23,6 +23,7 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "os_switch.h"
+#include "switch_android_lib.h"
 #include "switch_keymap.h"
 #include "switch_clocks.h"
 
@@ -482,6 +483,7 @@ int main(int argc, char *argv[]) {
 			line += String(" ") + String::utf8(argv[i]);
 		}
 		print_line("Switch: launch arguments:" + line);
+		switch_android_report_flush();
 		const String patch_report = OS::get_singleton()->get_environment("GODOT_SWITCH_PATCH_REPORT").strip_edges();
 		if (!patch_report.is_empty()) {
 			print_line(patch_report);
@@ -533,6 +535,7 @@ int main(int argc, char *argv[]) {
 		snprintf(msg, sizeof msg, "Main::cleanup() done; paused %d stray thread(s)", paused);
 		godot_switch_exit_trace(msg);
 	}
+	switch_android_libs_unmap();
 
 	if (has_clkrst) {
 		switch_clocks_shutdown();

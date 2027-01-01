@@ -38,6 +38,11 @@ To export your own game, use the normal Godot 4 editor: export for Android, Linu
 - **Godot 4 games** exported as a `.pck` (`--main-pack`), from Godot 4.0 up to 4.8.
 - **Android exports** (`.apk`), run as they are: the project is read straight from
   the APK.
+- **Android games with native libraries (GDExtensions)**: the arm64 library is loaded from the APK, or from a
+  `.so` file next to the game or in `sdmc:/godot/lib/`. Experimental: libraries that only need a C library work
+  (first one: GHandAir's flight physics); ones that use Java, OpenGL ES or other parts of Android don't.
+  The log says which library was loaded, or why not. Windows and Linux versions of such a game have no library
+  the Switch can use, so take the Android one.
 - **Desktop exports**: the picker extracts the `.pck` from a downloaded zip
   or from an executable with an embedded pack.
 - **Browser (web) exports**: the picker downloads their `index.pck`.

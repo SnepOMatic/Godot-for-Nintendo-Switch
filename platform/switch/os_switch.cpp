@@ -24,6 +24,7 @@
 #include "switch_wrapper.h"
 
 #include "display_server_switch.h"
+#include "switch_android_lib.h"
 #include "switch_dotnet.h"
 #include "switch_dynres.h"
 
@@ -169,7 +170,14 @@ Error OS_Switch::open_dynamic_library(const String &p_path, void *&p_library_han
 		return OK;
 	}
 #endif
-	return ERR_UNAVAILABLE;
+	p_library_handle = switch_android_lib_open(p_path);
+	if (!p_library_handle) {
+		return ERR_CANT_OPEN;
+	}
+	if (p_data && p_data->r_resolved_path) {
+		*p_data->r_resolved_path = p_path;
+	}
+	return OK;
 }
 
 Error OS_Switch::close_dynamic_library(void *p_library_handle) {
@@ -178,7 +186,8 @@ Error OS_Switch::close_dynamic_library(void *p_library_handle) {
 		return OK;
 	}
 #endif
-	return ERR_UNAVAILABLE;
+	// Its threads may still be running: it's unmapped at the very end (switch_android_libs_unmap).
+	return switch_android_lib_is_handle(p_library_handle) ? OK : ERR_UNAVAILABLE;
 }
 
 Error OS_Switch::get_dynamic_library_symbol_handle(void *p_library_handle, const String &p_name, void *&p_symbol_handle, bool p_optional) {
@@ -192,6 +201,10 @@ Error OS_Switch::get_dynamic_library_symbol_handle(void *p_library_handle, const
 		return ERR_CANT_RESOLVE;
 	}
 #endif
+	if (switch_android_lib_is_handle(p_library_handle)) {
+		p_symbol_handle = switch_android_lib_symbol(p_library_handle, p_name);
+		return p_symbol_handle ? OK : ERR_CANT_RESOLVE;
+	}
 	return ERR_UNAVAILABLE;
 }
 

@@ -37,6 +37,10 @@
 #include "core/os/os.h"
 #include "core/version.h"
 
+#ifdef __SWITCH__
+#include "platform/switch/switch_android_lib.h"
+#endif
+
 Vector<SharedObject> GDExtensionLibraryLoader::find_extension_dependencies(const String &p_path, Ref<ConfigFile> p_config, std::function<bool(String)> p_has_feature) {
 	Vector<SharedObject> dependencies_shared_objects;
 	if (p_config->has_section("dependencies")) {
@@ -393,7 +397,24 @@ Error GDExtensionLibraryLoader::parse_gdextension_file(const String &p_path) {
 		}
 	}
 
+#ifdef __SWITCH__
+	// The Switch can load the Android libraries (platform/switch/switch_android_lib.cpp), whatever
+	// platform the game is told it's running on.
+	library_path = find_extension_library(p_path, config, [](const String &p_feature) {
+		for (const char *other : { "windows", "linux", "linuxbsd", "bsd", "macos", "ios", "visionos", "web", "pc" }) {
+			if (p_feature == other) {
+				return false;
+			}
+		}
+		return p_feature == "android" || OS::get_singleton()->has_feature(p_feature);
+	});
+	if (library_path.is_empty()) {
+		switch_android_report(vformat("GDExtension %s: this game needs a native library that it only has for other platforms (none for Android arm64), so it won't work completely.", p_path));
+		return ERR_FILE_NOT_FOUND;
+	}
+#else
 	library_path = find_extension_library(p_path, config, has_tag);
+#endif
 
 	if (library_path.is_empty()) {
 		const String os_arch = OS::get_singleton()->get_name().to_lower() + "." + Engine::get_singleton()->get_architecture_name();
